@@ -21,3 +21,12 @@ before = "Before/hud.png"
 after = "After/hud.png"
 note = "Check oxygen and stamina bar legibility."
 meta = { layer = "hud" }
+
+[[sections]]
+title = "Pick one"
+
+[[sections.items]]
+title = "Cover image"
+options = ["After/camp.png", "After/valley.png", "After/hud.png"]
+option_labels = ["Camp", "Valley", "Gauges"]
+note = "This one becomes the store page banner."

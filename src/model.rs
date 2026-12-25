@@ -2,20 +2,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Board {
-    pub id: String,
     pub title: String,
     pub summary: Option<String>,
-    #[serde(rename = "generatedAt")]
-    pub generated_at: String,
-    #[serde(rename = "sourceDir")]
+    /// Milliseconds since the Unix epoch.
+    pub generated_at: u64,
     pub source_dir: String,
     pub sections: Vec<Section>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Section {
-    pub id: String,
     pub title: Option<String>,
     pub description: Option<String>,
     pub items: Vec<Item>,
@@ -25,29 +23,39 @@ pub struct Section {
 pub struct Item {
     pub id: String,
     pub title: String,
-    pub kind: ItemKind,
-    pub before: Option<MediaRef>,
-    pub after: Option<MediaRef>,
-    pub media: Option<MediaRef>,
+    pub kind: MediaKind,
+    pub shape: Shape,
+    /// One file for a single, before then after for a pair, every option for a choice.
+    pub files: Vec<MediaRef>,
     pub note: Option<String>,
     pub meta: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-pub enum ItemKind {
-    ImagePair,
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
     Image,
-    VideoPair,
     Video,
     Audio,
+    Text,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    Single,
+    Pair,
+    Choice,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MediaRef {
+    /// File name in the board's store: the content hash plus the extension.
     pub src: String,
     pub path: String,
     pub label: Option<String>,
+    /// Content hash. The page resets an answer when this changes.
+    pub hash: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -66,7 +74,9 @@ pub struct Manifest {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestSection {
-    pub id: Option<String>,
+    /// Unused. Accepted so older manifests still parse.
+    #[serde(rename = "id")]
+    pub _id: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
     #[serde(default)]
@@ -84,6 +94,8 @@ pub struct ManifestItem {
     pub after_label: Option<String>,
     pub media: Option<String>,
     pub label: Option<String>,
+    pub options: Option<Vec<String>>,
+    pub option_labels: Option<Vec<String>>,
     pub note: Option<String>,
     #[serde(default)]
     pub meta: BTreeMap<String, String>,

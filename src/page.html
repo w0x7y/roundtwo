@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__REVIEWBOARD_TITLE__</title>
+<title>Review board</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23ffc93c'/%3E%3Cpath d='M6 12.5l4 4L18 8' fill='none' stroke='%230b2832' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 /* Gabarito, Latin subset. Copyright 2023 The Gabarito Project Authors
    (https://github.com/naipefoundry/gabarito). SIL Open Font License 1.1, https://openfontlicense.org */
@@ -84,7 +85,10 @@ option { color: #0b2832; background: #fff; }
 
 /* Header, shown while reviewing and on the finish page */
 .bar { display: flex; align-items: center; gap: .5rem 1.25rem; padding: .75rem 1.25rem .75rem .5rem; }
-.home .bar { display: none; }
+.dashboard .bar { display: none; }
+.home .bar :is(.title, .meter, .tally, #to-finish) { display: none; }
+body:not(.home) #round { display: none; }
+#round { margin-left: auto; }
 .bar .title { flex: 0 1 auto; min-width: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar .meter { flex: 1; }
 .bar .tally { white-space: nowrap; }
@@ -96,8 +100,8 @@ option { color: #0b2832; background: #fff; }
 .meter .comment { background: var(--yellow); }
 
 /* Start page */
-#home, #finish { flex: 1; min-height: 0; overflow: auto; }
-#home > *, #finish > * { width: min(100% - 2.5rem, 84rem); margin-inline: auto; }
+#dashboard, #home, #finish { flex: 1; min-height: 0; overflow: auto; }
+:is(#dashboard, #home, #finish) > * { width: min(100% - 2.5rem, 84rem); margin-inline: auto; }
 .opening { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); align-items: center; gap: 2rem clamp(2rem, 4vw, 4rem); padding-top: clamp(1.25rem, 2.5vw, 2.25rem); }
 .opening.plain { grid-template-columns: minmax(0, 1fr); }
 .opening h1 { font-size: clamp(2.75rem, 5.6vw, 5rem); }
@@ -119,12 +123,27 @@ option { color: #0b2832; background: #fff; }
 .steps .changes { background: #fddfd8; color: #9c2615; }
 .steps .copy { background: var(--yellow); color: var(--on-yellow); }
 
-.filters { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: clamp(2rem, 4vw, 3.25rem); }
+.filters, .chips { display: flex; flex-wrap: wrap; gap: .375rem; }
+.filters { gap: .375rem 2rem; margin-top: clamp(2rem, 4vw, 3.25rem); }
+#dashboard .filters { gap: .375rem; margin-top: 1.5rem; }
 .filters button { border-radius: 2rem; }
 .filters button[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
 .filters small { font-size: 1em; font-weight: 400; opacity: .8; }
+.filters button[aria-pressed="false"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ink) 22%, transparent); }
 .about-group { margin-top: .75rem; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: 1.75rem 1.25rem; margin-top: 1.25rem; }
+.grid .count { margin-top: 1.5rem; }
+.renewed { color: var(--ink) !important; font-weight: 700 !important; }
+
+/* Dashboard cards */
+.boards { grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); padding-bottom: 3rem; }
+.card { position: relative; }
+.card .thumb .tag { position: absolute; left: .75rem; top: .75rem; max-width: calc(100% - 1.5rem); }
+.card .caption { padding-right: 3rem; font-size: 1.25rem; }
+.card .meter { height: .5rem; margin-top: .75rem; }
+.remove { position: absolute; right: 0; top: calc(100% - 5.5rem); min-width: 2.75rem; padding: 0; color: var(--soft); }
+.remove:hover { color: var(--fix-ink); background: var(--fix-tint); }
+
 .origin { padding: 3rem 0 2rem; color: var(--soft); font-size: .9375rem; overflow-wrap: anywhere; }
 
 /* A thumbnail with its name. Used on the start page, in the filmstrip and on the finish page. */
@@ -163,9 +182,10 @@ option { color: #0b2832; background: #fff; }
 .modes button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
 
 .screen { grid-area: screen; min-height: 0; display: flex; flex-direction: column; padding: .75rem; border-radius: 1.5rem; background: #1c1c1c; color: #fff; color-scheme: dark; --focus: #fff; }
-.screen:fullscreen { border-radius: 0; background: #000; }
-#stage { flex: 1; min-height: 0; display: flex; gap: .75rem; }
-.pane { flex: 1; min-width: 0; min-height: 0; display: grid; place-content: safe center; overflow: auto; }
+#viewer:fullscreen { display: grid; overflow: hidden; grid-template: "tools" auto "screen" minmax(0, 1fr) / minmax(0, 1fr); padding: .75rem; background: var(--ground); }
+#viewer:fullscreen > :is(.panel, .strip) { display: none; }
+#stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .75rem; }
+.pane { min-width: 0; min-height: 0; display: grid; place-content: safe center; overflow: auto; }
 .frame { position: relative; isolation: isolate; }
 .frame.tagged { margin-top: 2.5rem; }
 .tags { position: absolute; bottom: 100%; left: 0; right: 0; display: flex; justify-content: space-between; gap: .5rem; padding-bottom: .5rem; }
@@ -178,8 +198,16 @@ option { color: #0b2832; background: #fff; }
 .frame.actual img { image-rendering: pixelated; }
 .cut .layer:nth-child(1) { clip-path: inset(0 calc(100% - var(--cut)) 0 0); }
 .cut .layer:nth-child(2) { clip-path: inset(0 0 0 var(--cut)); }
-.frame.diff { background: #000; filter: brightness(4); }
-.frame.diff .layer + .layer { mix-blend-mode: difference; }
+.layer.diff { background: #000; filter: brightness(4); }
+.layer.diff .layer + .layer { mix-blend-mode: difference; }
+.layer.gone { visibility: hidden; }
+
+/* Things to click on top of the picture, from bottom to top: the picture itself, pins, then choosing a new spot. */
+.hit, .pinner { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; background: none !important; }
+.hit { z-index: 1; }
+.pinner { z-index: 4; cursor: crosshair; outline: 3px dashed var(--yellow); outline-offset: -3px; }
+.pins { position: absolute; z-index: 3; top: 0; left: 0; pointer-events: none; }
+.pin { position: absolute; width: 2rem; height: 2rem; min-height: 0; padding: 0; translate: -50% -50%; border: 3px solid #0b2832; border-radius: 50%; background: var(--yellow) !important; color: var(--on-yellow); font-size: 1rem; font-weight: 800; line-height: 1; pointer-events: auto; box-shadow: 0 0 0 2px #fff; }
 .failed { position: absolute; inset: 0; display: grid; place-content: center; padding: 1.5rem; background: #333; color: #fff; text-align: center; overflow-wrap: anywhere; }
 /* In the slider each half explains its own missing file. */
 .cut .layer:nth-child(1) .failed { padding-right: calc(50% + 2.5rem); }
@@ -193,9 +221,11 @@ option { color: #0b2832; background: #fff; }
 .wipe:focus-visible + .divider .icon { outline: 3px solid var(--focus); outline-offset: 3px; }
 
 /* Sound has no picture to protect, so its stage takes the page color and sends out sonar rings while it plays. */
-.screen.audio { grid-row: 1 / 3; padding: 0; overflow: hidden; background: light-dark(#0b2832, #143946); }
+.screen.alone { grid-row: 1 / 3; }
+.screen.audio { padding: 0; overflow: hidden; background: light-dark(#0b2832, #143946); }
 .audio .transport { padding: .5rem 1.25rem 1.125rem; }
-.listen { flex: 1; display: grid; place-content: center; overflow: hidden;
+.listen > span { position: absolute; top: 1.25rem; left: 1.25rem; }
+.listen { display: grid; place-content: center; overflow: hidden;
   background: repeating-radial-gradient(circle, transparent 0 4.875rem, rgb(255 255 255 / .09) 4.875rem 5rem); }
 .listen::before, .listen::after { content: ""; grid-area: 1 / 1; place-self: center; width: 13.5rem; height: 13.5rem; border: 3px solid var(--yellow); border-radius: 50%; opacity: 0; }
 .playing .listen::before, .playing .listen::after { animation: sonar 2.8s linear infinite; }
@@ -206,6 +236,30 @@ option { color: #0b2832; background: #fff; }
 .listen .ring { position: absolute; inset: -1.25rem; width: auto; height: auto; fill: none; stroke: var(--yellow); stroke-width: 3;  }
 .listen .ring path:first-child { stroke: #3d5a64; }
 
+/* Text keeps the page's own colors. The new version is yellow here too, and old words are struck through. */
+.screen.text { padding: 0; background: none; color: var(--ink); color-scheme: light dark; --focus: light-dark(#0a55c9, #fff); }
+.sheet { min-width: 0; min-height: 0; overflow: auto; padding-bottom: 1rem; border-radius: 1.5rem; background: var(--panel); font: .9375rem/1.6 ui-monospace, "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.sheet > p { padding: 1.25rem 1.5rem; }
+.heads { position: sticky; z-index: 1; top: 0; display: flex; gap: .5rem; padding: .75rem 1rem; background: var(--panel); font: 1rem/1.45 "Gabarito", "Nunito", "Segoe UI", "Open Sans", sans-serif; }
+.heads .tag { margin: 0; }
+.heads .tag:not(.after) { background: color-mix(in srgb, var(--ink) 14%, var(--panel)); color: var(--ink); }
+.sheet.side :is(.heads, .row) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 .25rem; }
+.sheet.side .tag { justify-self: start; max-width: 100%; }
+.cell { display: grid; grid-template-columns: calc(var(--digits) * 1ch + 1.75rem) 1.25rem minmax(0, 1fr); }
+.cell.old { background: color-mix(in srgb, var(--ink) 9%, var(--panel)); }
+.cell.new { background: color-mix(in srgb, var(--yellow) 20%, var(--panel)); }
+.cell.none { background: color-mix(in srgb, var(--ink) 4%, var(--panel)); }
+.no { min-height: 0; padding: 0 .5rem 0 0; border-radius: 0 .375rem .375rem 0; align-items: flex-start; justify-content: flex-end; color: var(--soft); font-weight: 400; }
+.no:hover, .no.noted { background: var(--yellow); color: var(--on-yellow); }
+.no.noted { font-weight: 700; }
+.no:focus-visible { outline-offset: -3px; }
+.sign { text-align: center; user-select: none; }
+.words { min-width: 0; padding-right: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.words :is(ins, del) { border-radius: .2rem; }
+.words ins { background: var(--yellow); color: var(--on-yellow); text-decoration: none; }
+.words del { background: color-mix(in srgb, var(--ink) 16%, var(--panel)); }
+.fold { display: flex; width: 100%; min-height: 2.25rem; margin: .25rem 0; border-radius: 0; background: var(--field); color: var(--soft); font: 600 1rem/1.45 "Gabarito", "Nunito", "Segoe UI", "Open Sans", sans-serif; }
+
 .transport { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; padding: .75rem .25rem 0; }
 .transport button, .transport select { min-height: 2.5rem; background: rgb(255 255 255 / .13); color: #fff; }
 .transport button:hover, .transport select:hover { background: rgb(255 255 255 / .22); }
@@ -213,6 +267,7 @@ option { color: #0b2832; background: #fff; }
 .transport .play, .transport .play:hover { min-width: 6.5rem; background: var(--yellow); color: var(--on-yellow); }
 .transport .time { margin-right: auto; padding: 0 .5rem; }
 .transport label { display: flex; align-items: center; gap: .5rem; padding-left: .5rem; }
+.volume { width: 6rem; accent-color: var(--yellow); }
 .track { position: relative; flex: 1 0 100%; height: 2rem; }
 .track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; accent-color: var(--yellow); cursor: pointer; }
 .track i { position: absolute; top: -1px; width: 5px; height: 10px; margin-left: -2px; border-radius: 3px; background: #fff; pointer-events: none; }
@@ -233,11 +288,19 @@ option { color: #0b2832; background: #fff; }
 .answer { flex: 1; min-height: 0; overflow: auto; margin-top: 1rem; padding: .5rem 1.5rem 1rem; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .answer h1 { font-size: 2.125rem; outline: none; }
 .about { margin-top: 1rem; padding: .75rem 1rem; border-radius: 1rem; background: var(--field); }
+.earlier { margin-top: 1rem; padding: .75rem 1rem; border-radius: 1rem; background: var(--yellow); color: var(--on-yellow); }
+.earlier p { margin-top: .25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { margin: 1.25rem 0 .625rem; font-size: 1.1875rem; font-weight: 600; }
 .verdicts { display: grid; gap: .75rem; }
 .verdict { justify-content: flex-start; min-height: 3.75rem; padding: .5rem 1rem; border-radius: 1rem; font-size: 1.25rem; font-weight: 700; }
 .verdict .icon { stroke-width: 3; }
-.verdict small { margin-left: auto; font-size: .9375rem; font-weight: 400; }
+.verdict { text-align: left; }
+.verdict span { min-width: 0; overflow-wrap: anywhere; }
+.verdict b { display: grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--ink); color: var(--panel); font-weight: 800; }
+.verdict.option { background: var(--field); box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 18%, var(--field)); }
+.verdict.option[aria-pressed="true"], .verdict.option[aria-pressed="true"]:hover { background: var(--good); color: #fff; box-shadow: 0 4px 0 var(--good-edge); }
+.verdict.option[aria-pressed="true"] b { background: #fff; color: var(--good); }
+.verdict small { flex: none; margin-left: auto; font-size: .9375rem; font-weight: 400; }
 .verdict.approve, .verdict.approve:hover { background: var(--good-tint); color: var(--good-ink); box-shadow: 0 4px 0 color-mix(in srgb, var(--good) 45%, var(--good-tint)); }
 .verdict.changes, .verdict.changes:hover { background: var(--fix-tint); color: var(--fix-ink); box-shadow: 0 4px 0 color-mix(in srgb, var(--fix) 45%, var(--fix-tint)); }
 .verdict[aria-pressed="false"]:hover { filter: saturate(1.35); }
@@ -248,6 +311,7 @@ textarea { display: block; width: 100%; padding: .625rem .875rem; border: 2px so
 textarea::placeholder { color: var(--soft); opacity: 1; }
 .field textarea { margin-top: .375rem; min-height: 7.5rem; }
 .stamp-add { width: 100%; margin-top: .75rem; background: var(--field); }
+.stamp-add[aria-pressed="true"] { background: var(--yellow); color: var(--on-yellow); }
 .stamps li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem; margin-top: .5rem; }
 .stamps textarea { grid-column: 1 / -1; min-height: 3rem; }
 .stamps button { min-height: 2.25rem; padding: .25rem .5rem; justify-self: start; }
@@ -297,8 +361,7 @@ details dd { overflow-wrap: anywhere; }
 .prose pre { margin: 0; padding: .625rem; overflow: auto; border-radius: .5rem; background: var(--field); }
 code, pre { font-family: ui-monospace, "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace; font-size: .9em; }
 
-#toast { position: fixed; z-index: 9; top: .625rem; left: 50%; width: max-content; max-width: calc(100vw - 2rem); padding: .75rem 1.25rem; translate: -50%; border-radius: 1rem; background: #0b2832; color: #fff; box-shadow: 0 0 0 2px rgb(255 255 255 / .35); font-weight: 600; }
-#toast:empty { display: none; }
+#toast { position: fixed; inset: .625rem auto auto 50%; margin: 0; border: 0; width: max-content; max-width: calc(100vw - 2rem); padding: .75rem 1.25rem; translate: -50%; border-radius: 1rem; background: #0b2832; color: #fff; box-shadow: 0 0 0 2px rgb(255 255 255 / .35); font-weight: 600; }
 
 @media (max-width: 75rem) {
   #viewer { grid-template-columns: minmax(0, 1fr) 19rem; }
@@ -318,7 +381,7 @@ code, pre { font-family: ui-monospace, "Cascadia Mono", Menlo, "DejaVu Sans Mono
   #to-finish { margin-left: auto; }
   #viewer { display: flex; flex-direction: column; overflow: auto; }
   #viewer > * { flex: none; }
-  .screen:not(:fullscreen) #stage { flex: none; height: 48svh; }
+  #viewer:not(:fullscreen) #stage { flex: none; height: 48svh; }
   .answer { overflow: visible; }
   .strip { order: 9; }
 }
@@ -328,7 +391,7 @@ code, pre { font-family: ui-monospace, "Cascadia Mono", Menlo, "DejaVu Sans Mono
   .bar { padding: .625rem .75rem; }
   .bar button { padding-inline: .6rem; }
   .screen { padding: .5rem; border-radius: 1rem; }
-  .screen:not(:fullscreen) #stage { height: 40svh; }
+  #viewer:not(:fullscreen) #stage { height: 40svh; }
   .tools :is(select, .full) { display: none; }
   .modes { width: 100%; }
   .modes button { flex: 1; padding-inline: .25rem; font-size: .9375rem; }
@@ -342,32 +405,240 @@ code, pre { font-family: ui-monospace, "Cascadia Mono", Menlo, "DejaVu Sans Mono
 }
 </style>
 </head>
-<body class="home">
+<body class="dashboard">
 <header class="bar">
-  <button id="to-home" type="button">All items</button>
+  <button id="to-home" type="button">All boards</button>
   <span class="title" id="name"></span>
   <span class="meter" id="meter" aria-hidden="true"></span>
   <span class="tally" id="tally"></span>
+  <select id="round" aria-label="Round" hidden></select>
   <button id="to-finish" type="button">Finish review</button>
 </header>
-<main id="home"></main>
+<main id="dashboard"></main>
+<main id="home" hidden></main>
 <main id="viewer" hidden></main>
 <main id="finish" hidden></main>
-<div id="toast" role="status"></div>
-<noscript>This board needs JavaScript to show its items.</noscript>
+<div id="toast" role="status" popover="manual"></div>
+<noscript>This dashboard needs JavaScript to show its items.</noscript>
 
 <script>
 "use strict";
-const BOARD = __REVIEWBOARD_DATA__;
+/* Data and wording. This script draws nothing, so tests/page.test.mjs can run it in Node. */
+const isPair = item => item.shape === "pair";
+const isChoice = item => item.shape === "choice";
+const isText = item => item.kind === "text";
+const isTimed = item => item.kind === "video" || item.kind === "audio";
+const filesKey = item => item.files.map(file => file.path).join("\n");
+const hashKey = item => item.files.map(file => file.hash).join("\n");
+const fileName = (item, i) => isPair(item) ? ["Before", "After"][i] : isChoice(item) ? `Option ${i + 1}` : null;
+const written = entry => (entry?.notes ?? []).filter(note => note.text.trim());
+const statusOfEntry = entry => entry?.verdict ?? (entry?.comment.trim() || written(entry).length ? "comment" : null);
 
+/* Answers are { files, hash, verdict, pick, comment, notes, earlier }. A note has a time (t), a spot (x and y
+   in pixels of a w by h file), or both. In text it has a line, counted from 1. */
+const blank = () => ({ verdict: null, pick: null, comment: "", notes: [], earlier: null });
+const itemsOf = board => board.sections.flatMap(section => section.items.map(item => ({ ...item, section })));
+
+/* Puts saved answers on the items of a round. An item with new files starts over and keeps the old answer to show. */
+function matchAnswers(items, saved) {
+  const review = {}, left = new Set(items);
+  const fits = [
+    (item, entry) => entry.hash === hashKey(item) && entry.files === filesKey(item),
+    (item, entry) => entry.hash === hashKey(item), // Moved or renamed, or scanned from another folder level.
+    (item, entry) => entry.files === filesKey(item),
+  ];
+  let rest = Array.isArray(saved?.items) ? saved.items : [];
+  for (const fit of fits) {
+    rest = rest.filter(entry => {
+      const item = [...left].find(item => fit(item, entry));
+      if (!item) return true;
+      left.delete(item);
+      const { verdict, pick, comment, notes, earlier } = { ...blank(), ...entry };
+      const answer = { verdict, pick, comment, notes };
+      if (entry.hash === hashKey(item)) review[item.id] = { ...answer, earlier };
+      else review[item.id] = { ...blank(), earlier: statusOfEntry(answer) ? answer : earlier };
+      return false;
+    });
+  }
+  return review;
+}
+const packAnswers = (items, review) => ({
+  items: items.filter(item => review[item.id]).map(item => ({ files: filesKey(item), hash: hashKey(item), ...review[item.id] })),
+});
+
+// The Markdown wording is a contract with the agents that read it. The page itself uses plainer words.
+const STATUS = { changes: "Changes requested", comment: "Comment only", approve: "Approved" };
+const SAID = { changes: "Needs changes", comment: "Has a comment", approve: "Good" };
+
+function clock(t) {
+  const hundredths = Math.floor(t * 100 + 1e-4);
+  const seconds = Math.floor(hundredths / 100);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}.${String(hundredths % 100).padStart(2, "0")}`;
+}
+/* "Spot 2 at 0:01.23" on the page. Spots count in list order, the same as their markers. */
+function noteName(entry, note) {
+  if (note.line) return `Line ${note.line}`;
+  const spot = note.x == null ? "" : `Spot ${entry.notes.filter(other => other.x != null).indexOf(note) + 1}`;
+  const time = note.t == null ? "" : clock(note.t);
+  return spot && time ? `${spot} at ${time}` : spot || `At ${time}`;
+}
+/* What someone answered, as short lines for the page. */
+function saidLines(item, entry) {
+  return [
+    entry.pick != null && item.files[entry.pick] ? `Picked option ${entry.pick + 1}, ${item.files[entry.pick].label}` : "",
+    entry.comment.trim(),
+    ...written(entry).map(note => `${noteName(entry, note)}: ${note.text.trim()}`),
+  ].filter(Boolean);
+}
+function code(text) {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(run => run.length));
+  const fence = "`".repeat(longest + 1);
+  return longest ? `${fence} ${text} ${fence}` : fence + text + fence;
+}
+function buildMarkdown(open, items, review) {
+  const paths = files => files.map(file => code(file.path)).join(", ");
+  const statusOf = item => statusOfEntry(review[item.id]);
+  const lines = [`# Review feedback: ${open.board.title}`, "",
+    `Board ${code(`${open.labelSlug}/${open.slug}`)}, round ${open.round}. Paths are relative to ${code(open.board.sourceDir)}.`, ""];
+  let number = 0;
+  for (const status of Object.keys(STATUS)) {
+    for (const item of items.filter(item => statusOf(item) === status)) {
+      const entry = review[item.id], picked = item.files[entry.pick];
+      const lead = `${++number}. `;
+      const pad = " ".repeat(lead.length);
+      const body = text => text.trim().replace(/\r?\n/g, "\n" + pad + "  ");
+      const add = (name, text) => lines.push(`${pad}- ${name}: ${text}`);
+      const where = item.section.title ? ` (${item.section.title})` : "";
+      lines.push(`${lead}**${picked ? "Picked" : STATUS[status]}:** ${item.title}${where}`);
+      if (isPair(item)) {
+        add("Before", code(item.files[0].path));
+        add("After", code(item.files[1].path));
+      } else if (picked) {
+        add("Picked", code(picked.path));
+        add("Not picked", paths(item.files.filter(file => file !== picked)));
+      } else if (isChoice(item)) add(status === "changes" ? "None of these" : "Options", paths(item.files));
+      else add("File", code(item.files[0].path));
+      if (entry.comment.trim()) add("Comment", body(entry.comment));
+      for (const note of written(entry)) {
+        const time = note.t == null ? "" : clock(note.t);
+        const spot = note.x == null ? "" : `Spot x ${note.x}, y ${note.y} of ${note.w}x${note.h}`;
+        const file = item.files.length > 1 && item.files[note.file] ? ` in ${code(item.files[note.file].path)}` : "";
+        add((note.line ? `Line ${note.line}` : spot ? spot + (time && ` at ${time}`) : `At ${time}`) + file, body(note.text));
+      }
+    }
+  }
+  const undone = items.filter(item => !statusOf(item));
+  if (undone.length) {
+    lines.push("", `Not reviewed yet (${undone.length}):`, "");
+    for (const item of undone) lines.push(`- ${item.title}: ${paths(item.files)}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+/* Comparing text */
+function splitLines(text) {
+  const lines = text.split(/\r\n|\r|\n/);
+  if (!lines.at(-1)) lines.pop();
+  return lines;
+}
+/* Myers' diff. Returns the index pairs both lists share, or only their common start and end when it would take
+   more than `most` edits, so two unrelated files don't freeze the page. */
+function shared(a, b, most) {
+  let start = 0, endA = a.length, endB = b.length;
+  while (start < endA && start < endB && a[start] === b[start]) start++;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const n = endA - start, m = endB - start, max = Math.min(n + m, most), middle = [];
+  const far = new Int32Array(2 * max + 3), zero = max + 1, trace = [];
+  search: for (let d = 0; d <= max; d++) {
+    trace.push(far.slice(zero - d - 1, zero + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && far[zero + k - 1] < far[zero + k + 1]) ? far[zero + k + 1] : far[zero + k - 1] + 1;
+      while (x < n && x - k < m && a[start + x] === b[start + x - k]) x++;
+      far[zero + k] = x;
+      if (k !== n - m || x < n) continue;
+      // Found the end. Walk back through the steps that led here.
+      let y = m;
+      x = n;
+      for (let step = d; step >= 0; step--) {
+        const at = line => trace[step][line + step + 1], line = x - y;
+        const from = line === -step || (line !== step && at(line - 1) < at(line + 1)) ? line + 1 : line - 1;
+        const [toX, toY] = step ? [at(from), at(from) - from] : [0, 0];
+        while (x > toX && y > toY) middle.push([start + --x, start + --y]);
+        x = toX; y = toY;
+      }
+      break search;
+    }
+  }
+  return [...Array.from({ length: start }, (_, i) => [i, i]), ...middle.reverse(),
+    ...Array.from({ length: a.length - endA }, (_, i) => [endA + i, endB + i])];
+}
+/* The changed words of two versions of a line as [text, changed] parts, or null when they have little in common. */
+function compareWords(a, b) {
+  if (a.length + b.length > 20000) return null;
+  const split = text => text.match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu) ?? [];
+  const words = [split(a), split(b)], pairs = shared(...words, 500);
+  const size = list => list.join("").replace(/\s/g, "").length;
+  if (size(pairs.map(([i]) => words[0][i])) * 5 < Math.max(size(words[0]), size(words[1])) * 2) return null;
+  return words.map((list, side) => {
+    const same = new Set(pairs.map(pair => pair[side])), parts = [];
+    list.forEach((word, i) => {
+      if (parts.length && parts.at(-1)[1] === !same.has(i)) parts.at(-1)[0] += word;
+      else parts.push([word, !same.has(i)]);
+    });
+    return parts;
+  });
+}
+/* Rows of { old, new, same, words } for two lists of lines. `old` and `new` are indexes, or null for a missing line.
+   shortcut: changed lines pair up in order, match them by likeness if inserted lines hide too many word changes. */
+function compareText(a, b) {
+  const rows = [];
+  let i = 0, j = 0;
+  const changed = (toI, toJ) => {
+    while (i < toI || j < toJ) {
+      const row = { old: i < toI ? i++ : null, new: j < toJ ? j++ : null };
+      if (row.old != null && row.new != null) row.words = compareWords(a[row.old], b[row.new]);
+      rows.push(row);
+    }
+  };
+  for (const [x, y] of shared(a, b, 2000)) {
+    changed(x, y);
+    rows.push({ old: i++, new: j++, same: true });
+  }
+  changed(a.length, b.length);
+  return rows;
+}
+/* The same rows for one column: in every changed part the old lines come first. */
+function oneColumn(rows) {
+  const out = [];
+  let added = [];
+  for (const row of [...rows, null]) {
+    if (!row || row.same) {
+      out.push(...added, ...(row ? [row] : []));
+      added = [];
+    } else {
+      if (row.old != null) out.push({ ...row, new: null });
+      if (row.new != null) added.push({ ...row, old: null });
+    }
+  }
+  return out;
+}
+/* Splits rows into parts, with long unchanged stretches marked as folded. Three lines stay around each change. */
+function foldRows(rows) {
+  if (rows.every(row => row.same)) return [{ rows }];
+  const parts = [];
+  for (let from = 0, to; from < rows.length; from = to) {
+    const same = !!rows[from].same;
+    for (to = from; to < rows.length && !!rows[to].same === same; to++);
+    const first = from && same ? from + 3 : from, last = to < rows.length && same ? to - 3 : to;
+    if (!same || last - first < 4) parts.push({ rows: rows.slice(from, to) });
+    else parts.push({ rows: rows.slice(from, first) }, { rows: rows.slice(first, last), folded: true }, { rows: rows.slice(last, to) });
+  }
+  return parts.filter(part => part.rows.length);
+}
+</script>
+<script>
+"use strict";
 const $ = id => document.getElementById(id);
-const KEY = "reviewboard:" + BOARD.id;
-const FINISH = "/finish"; // Item ids never contain a slash.
-const items = BOARD.sections.flatMap(section => section.items.map(item => ({ ...item, section })));
-const byId = new Map(items.map(item => [item.id, item]));
-const isPair = item => item.kind.endsWith("-pair");
-const isTimed = item => !item.kind.startsWith("image");
-const files = item => isPair(item) ? [item.before, item.after] : [item.media];
 
 /* DOM helpers. Strings always become text nodes. */
 function el(tag, props = {}, ...kids) {
@@ -398,9 +669,12 @@ const ICONS = {
   comment: "M4 5h16v11h-9l-4.5 4v-4H4z",
   back: "M15 5l-7 7l7 7",
   next: "M9 5l7 7l-7 7",
+  pin: "M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.800 12 21 12 21zM12 9.500v.010",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
   grip: "M8 6l-6 6l6 6M16 6l6 6l-6 6",
   play: "M8 5v14l11-7z",
   pause: "M7.5 6v12M16.5 6v12",
+  text: "M5 6h14M5 10.500h14M5 15h14M5 19.500h8",
   sound: "M3 10.5v3M7.5 7v10M12 3.5v17M16.5 7v10M21 10.5v3",
   full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
 };
@@ -459,100 +733,83 @@ function prose(text) {
   return root;
 }
 
-/* Review state */
-const review = {};
-let compareMode = "slider";
-function load() {
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(KEY)); } catch { return; }
-  if (["slider", "side", "diff"].includes(saved?.mode)) compareMode = saved.mode;
-  for (const [id, entry] of Object.entries(saved?.items ?? {})) {
-    if (!byId.has(id) || !entry) continue;
-    review[id] = {
-      verdict: ["approve", "changes"].includes(entry.verdict) ? entry.verdict : null,
-      comment: String(entry.comment ?? ""),
-      stamps: (Array.isArray(entry.stamps) ? entry.stamps : [])
-        .filter(stamp => Number.isFinite(stamp?.t))
-        .map(stamp => ({ t: stamp.t, text: String(stamp.text ?? "") })),
-    };
-  }
-}
-let saveFailed = false;
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify({ mode: compareMode, items: review }));
-    saveFailed = false;
-  } catch {
-    if (!saveFailed) toast("This browser blocks saving here. Copy your feedback before you close or reload.", 8000);
-    saveFailed = true;
-  }
-  showTally();
-}
-const entryFor = item => review[item.id] ??= { verdict: null, comment: "", stamps: [] };
-const written = entry => (entry?.stamps ?? []).filter(stamp => stamp.text.trim()).sort((a, b) => a.t - b.t);
-function statusOf(item) {
-  const entry = review[item.id];
-  return entry?.verdict ?? (entry?.comment.trim() || written(entry).length ? "comment" : null);
-}
-// The Markdown wording is a contract with the agents that read it. The page itself uses plainer words.
-const STATUS = { changes: "Changes requested", comment: "Comment only", approve: "Approved" };
-const SAID = { changes: "Needs changes", comment: "Has a comment", approve: "Good" };
-
+/* Everything open right now. `open` is one round of one board as the server sent it. */
+let boards = [], open = null, items = [], byId = new Map(), tiles = new Map(), review = {};
+const entryFor = item => review[item.id] ??= blank();
+const statusOf = item => statusOfEntry(review[item.id]);
 const countOf = status => items.filter(item => statusOf(item) === status).length;
 const nextOpen = () => items.find(item => !statusOf(item));
-const meterParts = () => ["approve", "changes", "comment", null].map(status =>
-  el("i", { className: status ?? "", style: `flex: ${countOf(status)} 0 0` }));
+
+/* How you like to look at things. Stays in this browser and applies to every board. */
+const prefs = { mode: "slider", volume: 1, text: null };
+try {
+  const saved = JSON.parse(localStorage.getItem("reviewboard:view"));
+  if (["slider", "side", "flip", "diff"].includes(saved?.mode)) prefs.mode = saved.mode;
+  if (["side", "column"].includes(saved?.text)) prefs.text = saved.text;
+  if (saved?.volume >= 0 && saved.volume <= 1) prefs.volume = saved.volume;
+} catch {}
+function keepPrefs() {
+  try { localStorage.setItem("reviewboard:view", JSON.stringify(prefs)); } catch {}
+}
+
+/* Server */
+const boardUrl = entry => `/${[entry.labelSlug, entry.slug].map(encodeURIComponent).join("/")}`;
+async function call(path, options) {
+  const response = await fetch("/api/boards" + path, options);
+  if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+function prepare(entry) {
+  for (const { files } of itemsOf(entry.board)) {
+    for (const file of files) file.url = `/media${boardUrl(entry)}/${encodeURIComponent(file.src)}`;
+  }
+  return entry;
+}
+async function refresh() {
+  boards = (await (await call("")).json()).map(prepare).sort((a, b) => b.board.generatedAt - a.board.generatedAt);
+}
+
+let saving = null, saveAgain = false, saveFailed = false;
+function save() {
+  showTally();
+  if (saving) { saveAgain = true; return; }
+  saving = (async () => {
+    do {
+      saveAgain = false;
+      try {
+        await call(`${boardUrl(open)}/${open.round}`, { method: "PUT", body: JSON.stringify(packAnswers(items, review)) });
+        saveFailed = false;
+      } catch {
+        if (!saveFailed) toast("Not saved. Check that the dashboard is still running, then keep this page open and answer again.", 8000);
+        saveFailed = true;
+      }
+    } while (saveAgain);
+    saving = null;
+    showTally();
+  })();
+}
+addEventListener("beforeunload", event => { if (saving || saveFailed) event.preventDefault(); });
+
+const meterParts = counts => ["approve", "changes", "comment", null].map((status, i) =>
+  el("i", { className: status ?? "", style: `flex: ${counts[i]} 0 0` }));
+const countAll = () => ["approve", "changes", "comment", null].map(countOf);
 function showTally() {
   const done = items.length - countOf(null);
   $("tally").textContent = `${done} of ${items.length} reviewed` + (saveFailed ? ", not saved" : "");
-  if ($("meter").children.length) meterParts().forEach((part, i) => $("meter").children[i].style.flex = part.style.flex);
-  else $("meter").append(...meterParts());
+  if ($("meter").children.length) countAll().forEach((count, i) => $("meter").children[i].style.flex = `${count} 0 0`);
+  else $("meter").append(...meterParts(countAll()));
   $("to-finish").classList.toggle("push", done === items.length);
-  $("start").textContent = !done ? "Start reviewing" : nextOpen() ? "Continue reviewing" : "See your feedback";
-}
-
-/* Markdown export */
-function clock(t) {
-  const hundredths = Math.floor(t * 100 + 1e-4);
-  const seconds = Math.floor(hundredths / 100);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}.${String(hundredths % 100).padStart(2, "0")}`;
-}
-function code(text) {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(run => run.length));
-  const fence = "`".repeat(longest + 1);
-  return longest ? `${fence} ${text} ${fence}` : fence + text + fence;
-}
-function buildMarkdown() {
-  const lines = [`# Review feedback: ${BOARD.title}`, "", `Paths are relative to ${code(BOARD.sourceDir)}.`, ""];
-  let number = 0;
-  for (const status of Object.keys(STATUS)) {
-    for (const item of items.filter(item => statusOf(item) === status)) {
-      const lead = `${++number}. `;
-      const pad = " ".repeat(lead.length);
-      const body = text => text.trim().replace(/\r?\n/g, "\n" + pad + "  ");
-      const where = item.section.title ? ` (${item.section.title})` : "";
-      lines.push(`${lead}**${STATUS[status]}:** ${item.title}${where}`);
-      if (isPair(item)) lines.push(`${pad}- Before: ${code(item.before.path)}`, `${pad}- After: ${code(item.after.path)}`);
-      else lines.push(`${pad}- File: ${code(item.media.path)}`);
-      const entry = review[item.id];
-      if (entry.comment.trim()) lines.push(`${pad}- Comment: ${body(entry.comment)}`);
-      for (const stamp of written(entry)) lines.push(`${pad}- At ${clock(stamp.t)}: ${body(stamp.text)}`);
-    }
-  }
-  const open = items.filter(item => !statusOf(item));
-  if (open.length) {
-    lines.push("", `Not reviewed yet (${open.length}):`, "");
-    for (const item of open) lines.push(`- ${item.title}: ${files(item).map(file => code(file.path)).join(", ")}`);
-  }
-  return lines.join("\n") + "\n";
+  if ($("start")) $("start").textContent = !done ? "Start reviewing" : nextOpen() ? "Continue reviewing" : "See your feedback";
 }
 
 let toastTimer;
 function toast(text, ms = 3500) {
-  (document.fullscreenElement ?? document.body).append($("toast"));
-  $("toast").textContent = text;
+  const box = $("toast");
+  if (box.matches(":popover-open")) box.hidePopover();
+  box.textContent = text;
+  box.showPopover(); // The top layer, so it also shows over full screen.
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("toast").textContent = "", ms);
+  toastTimer = setTimeout(() => box.hidePopover(), ms);
 }
 async function copyFeedback() {
   const box = $("markdown"), folded = box.closest("details");
@@ -573,20 +830,19 @@ async function copyFeedback() {
   toast("Copied. Now paste it into the chat with your agent.", 6000);
 }
 function download() {
-  const url = URL.createObjectURL(new Blob([buildMarkdown()], { type: "text/markdown" }));
-  el("a", { href: url, download: BOARD.id.replace(/[^\w.-]+/g, "-") + "-feedback.md" }).click();
+  const url = URL.createObjectURL(new Blob([buildMarkdown(open, items, review)], { type: "text/markdown" }));
+  el("a", { href: url, download: open.slug + "-feedback.md" }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 function startOver() {
   if (!confirm("Clear every answer and comment on this board? This can't be undone.")) return;
-  for (const id of Object.keys(review)) delete review[id];
+  review = {};
   save();
   items.forEach(item => showBadge(item));
   goHome();
 }
 
 /* Thumbnails. Pairs show the new version, so every picture on the page is a real frame. */
-const tiles = new Map(items.map(item => [item.id, []]));
 const lazyVideos = new IntersectionObserver(entries => {
   for (const { isIntersecting, target } of entries) {
     if (!isIntersecting) continue;
@@ -595,26 +851,27 @@ const lazyVideos = new IntersectionObserver(entries => {
   }
 }, { rootMargin: "300px" });
 
-function thumb(item) {
+function thumb(item, pick) {
   const box = el("span", { className: "thumb" });
-  if (item.kind === "audio") {
-    box.append(icon("sound"));
+  if (item.kind === "audio" || isText(item)) {
+    box.append(icon(isText(item) ? "text" : "sound"));
     return box;
   }
-  const { src } = files(item).at(-1);
+  const { url } = item.files[isChoice(item) ? pick ?? 0 : item.files.length - 1];
   let media;
-  if (item.kind.startsWith("image")) {
-    media = el("img", { loading: "lazy", decoding: "async", alt: "", src });
+  if (item.kind === "image") {
+    media = el("img", { loading: "lazy", decoding: "async", alt: "", src: url });
   } else {
     media = el("video", { muted: true, preload: "metadata", playsInline: true, tabIndex: -1 });
-    media.dataset.src = src + "#t=0.1";
+    media.dataset.src = url + "#t=0.1";
     lazyVideos.observe(media);
   }
   media.onerror = () => box.replaceChildren(el("span", { className: "missing" }, "Can't load file"));
   box.append(media, isTimed(item) ? el("span", { className: "clip" }, icon("play", true)) : "");
   return box;
 }
-const link = item => "#" + encodeURIComponent(item.id);
+const home = () => `#${boardUrl(open)}${open.pinned ? "@" + open.round : ""}`;
+const link = item => `${home()}/${encodeURIComponent(item.id)}`;
 function tile(item, ...more) {
   const node = el("a", { className: "tile", href: link(item), title: item.title },
     thumb(item), el("span", { className: "caption" }, item.title, ...more));
@@ -624,22 +881,23 @@ function tile(item, ...more) {
 function showBadge(item, fresh) {
   const status = statusOf(item);
   for (const node of tiles.get(item.id)) {
+    node.setAttribute("aria-label", `${item.title}, ${item.section.title ?? "item"}, ${status ? SAID[status].toLowerCase() : "not reviewed"}`);
     const old = node.querySelector(".badge");
     if (old?.classList.contains(status) || (!old && !status)) continue;
     old?.remove();
-    if (status) {
-      const drawn = badge(status);
-      if (fresh) drawn.classList.add("fresh");
-      node.append(drawn);
-    }
-    node.setAttribute("aria-label", `${item.title}, ${item.section.title ?? "item"}, ${status ? SAID[status].toLowerCase() : "not reviewed"}`);
+    if (!status) continue;
+    const drawn = badge(status);
+    if (fresh) drawn.classList.add("fresh");
+    node.append(drawn);
   }
 }
 
 /* The draggable before and after picture. Its position lives in --cut. */
-function tag(name, file) {
-  const label = file.label && file.label !== name ? `${name}: ${file.label}` : name;
-  return el("span", { className: "tag " + name.toLowerCase(), title: label }, label);
+function tag(item, i) {
+  const name = fileName(item, i), { label } = item.files[i];
+  if (!name && !label) return null;
+  const text = name && label && label !== name ? `${name}: ${label}` : name ?? label;
+  return el("span", { className: "tag" + (text.startsWith("After") ? " after" : ""), title: text }, text);
 }
 function wiper(layers, tags, cut = 50, onMove) {
   const wipe = el("input", { type: "range", className: "wipe", min: 0, max: 100, step: .1, value: cut, "aria-label": "Divider between before and after" });
@@ -664,74 +922,160 @@ function wiper(layers, tags, cut = 50, onMove) {
   return frame;
 }
 
-/* Start page */
-const KINDS = {
-  "image-pair": ["before-and-after picture", "Before and after"],
-  image: ["picture", "Picture"],
-  "video-pair": ["before-and-after video", "Before and after video"],
-  video: ["video", "Video"],
-  audio: ["sound clip", "Sound"],
-};
-function buildHero() {
-  const pair = items.find(item => item.kind === "image-pair"), single = items.find(item => item.kind === "image");
-  const picture = file => el("div", { className: "layer" }, el("img", { src: file.src, alt: "", draggable: false }));
-  if (pair) return el("div", { className: "hero" }, wiper(files(pair).map(picture), [tag("Before", pair.before), tag("After", pair.after)]));
-  return single ? el("div", { className: "hero" }, el("div", { className: "frame" }, picture(single.media))) : null;
+/* Dashboard: every board from every project */
+let labelFilter = null;
+function buildDashboard(problem) {
+  const page = $("dashboard");
+  if (problem || !boards.length) {
+    page.replaceChildren(el("div", { className: "opening plain" }, el("div", {},
+      el("h1", { tabIndex: -1 }, problem ? "The dashboard isn't running" : "No boards yet"),
+      el("p", { className: "count" }, ...(problem
+        ? ["Start it with ", el("code", {}, "reviewboard serve"), ", then reload this page."]
+        : ["Run ", el("code", {}, "reviewboard <folder>"), " in any project and its board shows up here."])))));
+    return;
+  }
+  const cards = boards.map(entry => {
+    const all = itemsOf(entry.board), answers = matchAnswers(all, entry.answers);
+    const counts = ["approve", "changes", "comment", null].map(status => all.filter(item => statusOfEntry(answers[item.id]) === status).length);
+    const left = counts[3], total = all.length;
+    const cover = thumb(all.find(item => ["image", "video"].includes(item.kind)) ?? all[0]);
+    cover.append(el("span", { className: "tag" }, entry.label));
+    const remove = el("button", { type: "button", className: "remove", title: "Move to trash", "aria-label": `Move ${entry.board.title} to the trash` }, icon("trash"));
+    remove.onclick = () => deleteBoard(entry);
+    const node = el("div", { className: "card" },
+      el("a", { className: "tile", href: "#" + boardUrl(entry) }, cover,
+        el("span", { className: "caption" }, entry.board.title,
+          el("small", {}, left === total ? `${plural(total, "item")} to review` : left ? `${total - left} of ${total} reviewed` : total === 1 ? "Reviewed" : `All ${total} reviewed`),
+          el("small", {}, `Round ${entry.round}, ${new Date(entry.board.generatedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}`)),
+        el("span", { className: "meter", "aria-hidden": "true" }, ...meterParts(counts))),
+      remove);
+    return { node, entry, left };
+  });
+  const waiting = cards.filter(card => card.left).length;
+  const heading = el("h1", { tabIndex: -1 }, !waiting ? "Everything is reviewed"
+    : waiting === 1 ? "1 board needs your review" : `${waiting} boards need your review`);
+  const labels = [...new Map(boards.map(entry => [entry.labelSlug, entry.label]))].sort((a, b) => a[1].localeCompare(b[1]));
+  if (!labels.some(([slug]) => slug === labelFilter)) labelFilter = null;
+  const apply = () => {
+    chips.forEach(chip => chip.setAttribute("aria-pressed", chip.value === (labelFilter ?? "")));
+    cards.forEach(({ node, entry }) => node.hidden = labelFilter != null && entry.labelSlug !== labelFilter);
+  };
+  const chips = [["", "All"], ...labels].map(([slug, name]) => {
+    const chip = el("button", { type: "button", value: slug }, name,
+      el("small", {}, slug ? boards.filter(entry => entry.labelSlug === slug).length : boards.length));
+    chip.onclick = () => { labelFilter = slug || null; apply(); };
+    return chip;
+  });
+  page.replaceChildren(el("div", { className: "opening plain" }, heading),
+    labels.length > 1 ? el("div", { className: "filters", role: "group", "aria-label": "Show boards from" }, ...chips) : "",
+    el("div", { className: "grid boards" }, ...cards.map(card => card.node)));
+  apply();
 }
+async function deleteBoard(entry) {
+  if (!confirm(`Move "${entry.board.title}" from ${entry.label} to the trash? This includes its pictures, rounds and answers. You can restore it from the trash.`)) return;
+  try {
+    await call(boardUrl(entry), { method: "DELETE" });
+    toast(`${entry.board.title} moved to the trash`);
+  } catch (error) {
+    toast(`Not deleted. ${error.message}`, 8000);
+  }
+  await route();
+  $("dashboard").querySelector("h1")?.focus();
+}
+
+/* Start page of one board */
+const KINDS = {
+  "image-pair": ["Before and after", "before-and-after picture"],
+  "image-single": ["Picture", "picture"],
+  "image-choice": ["Pick a picture", "set of pictures to pick from", "sets of pictures to pick from"],
+  "video-pair": ["Before and after video", "before-and-after video"],
+  "video-single": ["Video", "video"],
+  "video-choice": ["Pick a video", "set of videos to pick from", "sets of videos to pick from"],
+  "audio-pair": ["Before and after sound", "before-and-after sound"],
+  "audio-single": ["Sound", "sound clip"],
+  "audio-choice": ["Pick a sound", "set of sounds to pick from", "sets of sounds to pick from"],
+  "text-pair": ["Before and after text", "before-and-after text"],
+  "text-single": ["Text", "text"],
+  "text-choice": ["Pick a text", "set of texts to pick from", "sets of texts to pick from"],
+};
+const kindOf = item => `${item.kind}-${item.shape}`;
+function buildHero() {
+  const pair = items.find(item => kindOf(item) === "image-pair"), single = items.find(item => kindOf(item) === "image-single");
+  const picture = file => el("div", { className: "layer" }, el("img", { src: file.url, alt: "", draggable: false }));
+  if (pair) return el("div", { className: "hero" }, wiper(pair.files.map(picture), [tag(pair, 0), tag(pair, 1)]));
+  return single ? el("div", { className: "hero" }, el("div", { className: "frame" }, picture(single.files[0]))) : null;
+}
+let applyFilters = () => {};
 function buildHome() {
-  const home = $("home");
-  const counts = Object.keys(KINDS).map(kind => [items.filter(item => item.kind === kind).length, KINDS[kind][0]])
-    .filter(([n]) => n).map(([n, name]) => plural(n, name));
-  const start = el("button", { id: "start", type: "button", className: "push big", hidden: !items.length });
+  const board = open.board;
+  const counts = Object.entries(KINDS).map(([kind, [, ...words]]) => [items.filter(item => kindOf(item) === kind).length, words])
+    .filter(([n]) => n).map(([n, words]) => plural(n, ...words));
+  const renewed = items.filter(item => review[item.id]?.earlier && !statusOf(item)).length;
+  const start = el("button", { id: "start", type: "button", className: "push big" });
   start.onclick = () => nextOpen() ? go(nextOpen()) : goFinish();
   const hero = buildHero();
-  home.append(el("div", { className: "opening" + (hero ? "" : " plain") },
-    el("div", {}, el("h1", {}, BOARD.title), prose(BOARD.summary),
-      el("p", { className: "count" }, items.length
-        ? `You have ${new Intl.ListFormat("en").format(counts)} to check.`
-        : "This board has no media. Add pictures, videos or sounds to the folder, then generate the board again."),
-      start),
-    hero));
-  if (!items.length) return;
-
   const chip = (className, name, text) => el("span", { className }, name && icon(name), text ?? "");
-  const look = items.some(isPair) ? ["Drag the ", chip("grip", "grip"), " line to compare the old version with the new one."]
-    : [items.every(item => item.kind === "audio") ? "Play each sound." : "Look at each item, one at a time."];
-  home.append(el("ol", { className: "steps" }, ...[
-    look,
-    ["Press ", chip("approve", "approve", "Looks good"), " or ", chip("changes", "changes", "Needs changes"), " and say what to fix."],
-    ["Press ", chip("copy", null, "Copy feedback"), " at the end and paste it to your agent."],
-  ].map((words, i) => el("li", {}, el("b", { "aria-hidden": "true" }, i + 1), el("p", {}, ...words)))));
+  const look = items.some(item => isPair(item) && ["image", "video"].includes(item.kind)) ? ["Drag the ", chip("grip", "grip"), " line to compare the old version with the new one."]
+    : [items.every(item => item.kind === "audio") ? "Play each sound." : items.every(isText) ? "Read each text." + (items.some(isPair) ? " What's new is yellow." : "") : "Look at each item, one at a time."];
 
-  const sections = BOARD.sections.filter(section => section.items.length);
+  const sections = board.sections;
   const about = el("div", { className: "about-group" });
+  const nothing = el("p", { className: "count", hidden: true }, "No items match these filters.");
   const grid = el("div", { className: "grid" }, ...items.map(item => {
-    const place = sections.length > 1 && item.section.title;
-    return tile(item, el("small", {}, KINDS[item.kind][1] + (place ? ` in ${place}` : "")));
+    const place = sections.length > 1 && item.section.title, side = item.shape === "single" && item.files[0].label;
+    return tile(item, el("small", {}, KINDS[kindOf(item)][0] + (side ? `, ${side}` : "") + (place ? ` in ${place}` : "")),
+      review[item.id]?.earlier && !statusOf(item) ? el("small", { className: "renewed" }, "New version") : null);
   }));
-  if (sections.length > 1) {
-    const filters = [null, ...sections].map(section => {
-      const button = el("button", { type: "button", "aria-pressed": !section },
-        section ? section.title ?? "Other" : "All", el("small", {}, (section ?? { items }).items.length));
-      button.onclick = () => {
-        filters.forEach(other => other.setAttribute("aria-pressed", other === button));
-        items.forEach((item, i) => grid.children[i].hidden = section && item.section !== section);
-        about.replaceChildren(...[section && prose(section.description)].filter(Boolean));
-      };
-      return button;
-    });
-    home.append(el("div", { className: "filters", role: "group", "aria-label": "Show" }, ...filters));
-  } else about.append(...[prose(sections[0].description)].filter(Boolean));
-  const made = new Date(BOARD.generatedAt);
-  home.append(about, grid, el("p", { className: "origin" },
-    `Made from ${BOARD.sourceDir}` + (isNaN(made) ? "" : ` on ${made.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}`)));
+
+  let section = null, status;
+  const sectionChips = [null, ...sections].map(it => {
+    const button = el("button", { type: "button" }, it ? it.title ?? "Other" : "All", el("small", {}, (it ?? { items }).items.length));
+    button.onclick = () => { section = it; applyFilters(); };
+    return button;
+  });
+  const statusChips = [[null, "Not reviewed"], ["changes", SAID.changes], ["comment", SAID.comment], ["approve", SAID.approve]].map(([kind, text]) => {
+    const button = el("button", { type: "button" }, kind ? icon(kind) : null, text, el("small"));
+    button.onclick = () => { status = status === kind ? undefined : kind; applyFilters(); };
+    return { button, kind };
+  });
+  const statusGroup = el("div", { className: "chips", role: "group", "aria-label": "Show by answer" }, ...statusChips.map(chip => chip.button));
+  applyFilters = () => {
+    if (status !== undefined && !countOf(status)) status = undefined;
+    sectionChips.forEach((button, i) => button.setAttribute("aria-pressed", (i ? sections[i - 1] : null) === section));
+    statusGroup.hidden = !items.some(statusOf);
+    for (const { button, kind } of statusChips) {
+      button.setAttribute("aria-pressed", status === kind);
+      button.lastChild.textContent = countOf(kind);
+      button.hidden = !countOf(kind);
+    }
+    items.forEach((item, i) => grid.children[i].hidden = (section && item.section !== section) || (status !== undefined && statusOf(item) !== status));
+    nothing.hidden = [...grid.children].some(node => !node.hidden);
+    about.replaceChildren(prose((section ?? (sections.length === 1 ? sections[0] : null))?.description) ?? "");
+  };
+
+  $("home").replaceChildren(
+    el("div", { className: "opening" + (hero ? "" : " plain") },
+      el("div", {}, el("h1", {}, board.title), prose(board.summary),
+        el("p", { className: "count" }, `You have ${new Intl.ListFormat("en").format(counts)} to check.`
+          + (renewed ? ` ${renewed === 1 ? "1 has" : `${renewed} have`} a new version since your last answer.` : "")),
+        start),
+      hero),
+    el("ol", { className: "steps" }, ...[
+      look,
+      ["Press ", chip("approve", "approve", "Looks good"), " or ", chip("changes", "changes", "Needs changes"), " and say what to fix."],
+      ["Press ", chip("copy", null, "Copy feedback"), " at the end and paste it to your agent."],
+    ].map((words, i) => el("li", {}, el("b", { "aria-hidden": "true" }, i + 1), el("p", {}, ...words)))),
+    el("div", { className: "filters" },
+      sections.length > 1 ? el("div", { className: "chips", role: "group", "aria-label": "Show by group" }, ...sectionChips) : null, statusGroup),
+    about, grid, nothing,
+    el("p", { className: "origin" }, `Made from ${board.sourceDir} on ${new Date(board.generatedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}`));
 }
 
 /* Finish page, rebuilt on every visit */
 function buildFinish() {
-  const open = countOf(null), done = items.length - open;
-  const heading = el("h1", { tabIndex: -1 }, !done ? "Nothing reviewed yet" : open ? `${done} of ${items.length} reviewed` : items.length === 1 ? "Review finished" : `All ${items.length} reviewed`);
-  const resume = el("button", { type: "button", className: done ? "" : "push big" }, done ? `Review the other ${open}` : "Start reviewing");
+  const undone = countOf(null), done = items.length - undone;
+  const heading = el("h1", { tabIndex: -1 }, !done ? "Nothing reviewed yet" : undone ? `${done} of ${items.length} reviewed` : items.length === 1 ? "Review finished" : `All ${items.length} reviewed`);
+  const resume = el("button", { type: "button", className: done ? "" : "push big" }, done ? `Review the other ${undone}` : "Start reviewing");
   resume.onclick = () => go(nextOpen());
   if (!done) {
     $("finish").replaceChildren(el("div", { className: "result plain" }, el("div", {}, heading,
@@ -740,41 +1084,39 @@ function buildFinish() {
     return heading;
   }
   const copy = el("button", { id: "copy", type: "button", className: "push big" }, "Copy feedback");
-  const save = el("button", { type: "button" }, "Download as a file");
+  const keep = el("button", { type: "button" }, "Download as a file");
   const clear = el("button", { type: "button" }, "Start over");
   copy.onclick = copyFeedback;
-  save.onclick = download;
+  keep.onclick = download;
   clear.onclick = startOver;
   const legend = [["approve", "good"], ["changes", "to change"], ["comment", "with a comment"], [null, "not reviewed"]]
     .filter(([status]) => countOf(status))
     .map(([status, words]) => el("li", {}, status ? badge(status) : el("span", { className: "badge none" }), `${countOf(status)} ${words}`));
-  const said = items.filter(item => statusOf(item) === "changes" || review[item.id]?.comment.trim() || written(review[item.id]).length);
-  const rows = said.map(item => {
-    const entry = review[item.id], status = statusOf(item);
-    const lines = [entry.comment.trim(), ...written(entry).map(stamp => `At ${clock(stamp.t)}: ${stamp.text.trim()}`)].filter(Boolean);
+  const rows = items.filter(item => statusOf(item) === "changes" || (statusOf(item) && saidLines(item, review[item.id]).length)).map(item => {
+    const entry = review[item.id], lines = saidLines(item, entry);
     return el("a", { href: link(item) },
-      el("span", { className: "tile" }, thumb(item), badge(status)),
+      el("span", { className: "tile" }, thumb(item, entry.pick), badge(statusOf(item))),
       el("span", {}, el("strong", {}, item.title),
         ...(lines.length ? lines : ["You didn't say what to change. Click to add it."])
           .map(line => el("p", { className: lines.length ? "" : "empty" }, line))));
   });
   $("finish").replaceChildren(el("div", { className: "result" },
     el("div", {}, heading,
-      el("div", { className: "meter", "aria-hidden": "true" }, ...meterParts()),
+      el("div", { className: "meter", "aria-hidden": "true" }, ...meterParts(countAll())),
       el("ul", { className: "legend" }, ...legend),
       el("p", { className: "handoff" }, "Copy your feedback, then paste it into the chat with your agent."),
-      el("div", { className: "actions" }, copy, open ? resume : null),
-      el("div", { className: "quiet" }, save, clear)),
+      el("div", { className: "actions" }, copy, undone ? resume : null),
+      el("div", { className: "quiet" }, keep, clear)),
     el("div", { className: "sent" },
-      ...(rows.length ? rows : [el("p", {}, open ? "No changes asked for so far." : "You didn't ask for any changes.")]),
+      ...(rows.length ? rows : [el("p", {}, undone ? "No changes asked for so far." : "You didn't ask for any changes.")]),
       el("details", {}, el("summary", {}, "See the text your agent will get"),
-        el("textarea", { id: "markdown", readOnly: true, value: buildMarkdown(), "aria-label": "Feedback text" })))));
+        el("textarea", { id: "markdown", readOnly: true, value: buildMarkdown(open, items, review), "aria-label": "Feedback text" })))));
   return heading;
 }
 
 /* One clock for one or two media elements. The longest clip leads and the other follows it. */
 function makePlayer(media, onChange) {
-  let position = 0, playing = false, rate = 1, loop = false, raf = 0;
+  let position = 0, playing = false, rate = 1, loop = false, raf = 0, fps = null, dead = false;
   const length = m => Number.isFinite(m.duration) ? m.duration : 0;
   const lead = () => media.reduce((a, b) => length(b) > length(a) ? b : a);
   const duration = () => length(lead());
@@ -832,6 +1174,30 @@ function makePlayer(media, onChange) {
     onChange();
     raf = requestAnimationFrame(tick);
   }
+  /* Browsers don't tell the frame rate, so play a few frames and time them. Runs once, on the first step. */
+  async function measure() {
+    const m = lead();
+    if (!m.requestVideoFrameCallback) return 30;
+    const muted = m.muted, gaps = [];
+    let last;
+    m.muted = true;
+    m.currentTime = 0;
+    m.playbackRate = .5; // Slow enough for a 60 Hz screen to show every frame of a fast video.
+    await new Promise(done => {
+      const timer = setTimeout(done, 1500);
+      const see = (now, frame) => {
+        if (last && frame.presentedFrames === last.presentedFrames + 1 && frame.mediaTime > last.mediaTime) gaps.push(frame.mediaTime - last.mediaTime);
+        last = frame;
+        if (gaps.length < 5) m.requestVideoFrameCallback(see);
+        else { clearTimeout(timer); done(); }
+      };
+      m.requestVideoFrameCallback(see);
+      m.play().catch(done);
+    });
+    m.pause();
+    m.muted = muted;
+    return gaps.length ? 1 / gaps.sort((a, b) => a - b)[gaps.length >> 1] : 30;
+  }
   for (const m of media) {
     m.addEventListener("seeked", () => {
       if (m.wanted == null) return;
@@ -841,10 +1207,10 @@ function makePlayer(media, onChange) {
     });
     m.addEventListener("loadedmetadata", () => {
       // Recorded WebM files can lack a duration. Seeking past the end makes the browser find it.
-      if (m.duration === Infinity) m.currentTime = 1e7;
+      if (m.duration === Infinity) { m.probing = true; m.currentTime = 1e7; }
     });
     m.addEventListener("durationchange", () => {
-      if (Number.isFinite(m.duration) && m.currentTime > position + 1) m.currentTime = Math.min(position, m.duration);
+      if (m.probing && Number.isFinite(m.duration)) { m.probing = false; m.currentTime = Math.min(position, m.duration); }
       onChange();
     });
   }
@@ -853,11 +1219,19 @@ function makePlayer(media, onChange) {
     get position() { return position; },
     get playing() { return playing; },
     toggle() { playing ? pause() : play(); },
-    step(by) { pause(); seek(position + by); },
+    skip(by) { seek(position + by); },
+    async step(by) {
+      pause();
+      const rateNow = await (fps ??= measure());
+      if (dead) return;
+      // Land just inside the frame, so rounding never shows the one before it.
+      seek((Math.floor(position * rateNow + .1) + by) / rateNow + .001);
+    },
     setRate(value) { rate = value; media.forEach(m => m.playbackRate = value); },
     setLoop(value) { loop = value; },
     destroy() {
       playing = false;
+      dead = true;
       cancelAnimationFrame(raf);
       for (const m of media) { m.pause(); m.removeAttribute("src"); m.load(); }
     },
@@ -877,50 +1251,99 @@ function closeItem() {
 const MODES = {
   slider: ["Slider", "Drag the line left and right to compare."],
   side: ["Side by side", "Old on the left, new on the right."],
+  flip: ["Flip", "Click the picture or press X to swap old and new."],
   diff: ["Show differences", "Bright parts changed. Black parts didn't."],
 };
-const QUESTIONS = {
-  "image-pair": "Is the new version good?",
-  "video-pair": "Is the new version good?",
-  image: "Is this picture good?",
-  video: "Is this video good?",
-  audio: "Is this sound good?",
+const TEXT_MODES = {
+  side: ["Side by side", "Old on the left, new on the right."],
+  column: ["One column", "Old lines have a minus, new lines a plus."],
 };
+const MOST_ROWS = 1000; // Lines drawn at once. The rest waits behind a button.
+const NOUNS = { image: "picture", video: "video", audio: "sound", text: "text" };
+/* Typing needs a visible box, so writing always leaves full screen first. */
+async function write(field) {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  field.focus();
+}
 
 function openItem(item) {
   closeItem();
   const entry = entryFor(item);
-  entry.stamps = entry.stamps.filter(stamp => stamp.text.trim());
-  const pair = isPair(item), timed = isTimed(item), audio = item.kind === "audio";
-  const index = items.indexOf(item), last = index === items.length - 1;
+  entry.notes = written(entry);
+  const pair = isPair(item), choice = isChoice(item), timed = isTimed(item), audio = item.kind === "audio", text = isText(item);
+  const several = item.files.length > 1, index = items.indexOf(item);
   const view = current = { item };
+  let heard = pair ? 1 : 0; // Which file you hear. With sounds it is also the one you see named.
+  let shown = null;         // One file on its own: the side that Flip shows, or a single option.
 
-  const media = files(item).map((file, i) => {
-    const name = pair ? ["Before", "After"][i] : null;
-    const node = item.kind.startsWith("image")
+  const media = item.files.map((file, i) => {
+    const name = fileName(item, i);
+    const node = item.kind === "image"
       ? el("img", { alt: `${name ? name + ": " : ""}${item.title}`, draggable: false })
-      : el(audio ? "audio" : "video", { preload: "auto", playsInline: true, muted: pair && i === 0 });
-    return { file, name, node, w: 0, h: 0, layer: el("div", { className: "layer" }, node), size: el("span") };
+      : text ? null : el(item.kind, { preload: "auto", playsInline: true, muted: i !== heard, volume: prefs.volume });
+    return { file, i, name, node, w: 0, h: 0, layer: el("div", { className: "layer" }, node), pins: el("div", { className: "pins" }), size: el("span") };
   });
   const player = view.player = timed ? makePlayer(media.map(m => m.node), () => view.showTime?.()) : null;
   const stage = el("div", { id: "stage" });
-  const screen = el("div", { className: "screen" + (audio ? " audio" : "") }, stage);
+  const screen = el("div", { className: "screen" + (audio ? " audio" : text ? " text" : "") }, stage);
 
   /* Layout and comparison */
   const hint = el("p", { className: "hint" });
   const zoom = el("select", { "aria-label": "Zoom" },
     ...[["fit", "Fit to screen"], ["width", "Fit width"], ["1", "Actual size"], ["2", "Zoom 2x"]].map(([value, text]) => el("option", { value }, text)));
-  let zoomPicked = false, cut = 50, frames = [];
+  let zoomPicked = false, cut = 50, frames = [], pinning = false;
 
+  /* A frame is one picture area: the files it shows and which of them is under a click. */
+  function frameOf(shownMedia, className, at = () => shownMedia[0]) {
+    const tags = shownMedia.map(m => tag(item, m.i)).filter(Boolean);
+    const node = el("div", { className: "frame " + className + (tags.length ? " tagged" : "") }, ...shownMedia.map(m => m.layer),
+      tags.length ? el("div", { className: "tags" }, ...tags) : null);
+    return { node, tags, media: shownMedia, at };
+  }
+  function hit(frame, label, action) {
+    const button = el("button", { type: "button", className: "hit", "aria-label": label });
+    button.onclick = action;
+    frame.node.append(button);
+  }
+  function flip(to) {
+    shown = to;
+    media.forEach((m, i) => {
+      m.layer.classList.toggle("gone", i !== to);
+      m.pins.hidden = i !== to;
+      frames[0].tags[i].classList.toggle("off", i !== to);
+    });
+  }
   function arrange() {
     const wasPlaying = player?.playing;
-    const side = pair && compareMode === "side";
-    const layers = media.map(m => m.layer), tags = pair ? media.map(m => tag(m.name, m.file)) : [];
-    if (side) frames = layers.map((layer, i) => el("div", { className: "frame tagged side" }, layer, el("div", { className: "tags" }, tags[i])));
-    else if (pair && compareMode === "slider") frames = [wiper(layers, tags, cut, value => cut = value)];
-    else frames = [el("div", { className: "frame" + (pair ? " diff" : "") }, ...layers)];
-    const panes = frames.map(frame => el("div", { className: "pane" }, frame));
-    if (side) {
+    stopPin();
+    if (text) return arrangeText();
+    for (const m of media) { m.layer.classList.remove("gone"); m.pins.hidden = false; }
+    if (choice) {
+      frames = (shown == null ? media : [media[shown]]).map(m => frameOf([m], ""));
+      frames.forEach((frame, i) => hit(frame, shown == null ? `Show only option ${i + 1}` : "Show all options", () => show(shown == null ? i : null)));
+    } else if (!pair) {
+      frames = [frameOf(media, "")];
+    } else if (prefs.mode === "side") {
+      frames = media.map(m => frameOf([m], "side"));
+    } else if (prefs.mode === "slider") {
+      const tags = media.map(m => tag(item, m.i));
+      const node = wiper(media.map(m => m.layer), tags, cut, value => cut = value);
+      frames = [{ node, tags, media, at: event => {
+        const box = node.getBoundingClientRect();
+        return media[event.detail && (event.clientX - box.left) / box.width * 100 < cut ? 0 : 1];
+      } }];
+    } else if (prefs.mode === "flip") {
+      frames = [frameOf(media, "", () => media[shown])];
+      hit(frames[0], "Swap before and after", () => flip(1 - shown));
+      flip(1);
+    } else {
+      frames = [frameOf(media, "", () => media[1])];
+      // The brightness filter gets its own box, so it leaves labels and pins alone.
+      frames[0].node.prepend(el("div", { className: "layer diff" }, ...media.map(m => m.layer)));
+    }
+    for (const frame of frames) frame.node.append(...frame.media.map(m => m.pins));
+    const panes = frames.map(frame => el("div", { className: "pane" }, frame.node));
+    if (pair && panes.length === 2) {
       panes.forEach((pane, i) => pane.onscroll = () => {
         const other = panes[1 - i];
         if (other.scrollTop !== pane.scrollTop) other.scrollTop = pane.scrollTop;
@@ -933,128 +1356,421 @@ function openItem(item) {
     if (wasPlaying) { player.pause(); player.play(); }
   }
   function describe() {
-    if (!pair) return;
-    const [a, b] = media;
-    hint.textContent = MODES[compareMode][1]
-      + (a.w && b.w && (a.w !== b.w || a.h !== b.h) ? " The two files have different sizes." : "");
+    const failed = media.filter(m => m.failed);
+    if (pinning) hint.textContent = "Click the spot you mean. Press Esc to cancel.";
+    else if (text) hint.textContent = describeText();
+    else if (audio && failed.length) hint.textContent = `Can't play ${failed.map(m => m.file.path).join(" or ")}.`;
+    else if (choice) hint.textContent = audio ? "Listen to each one, then pick the best." : shown == null ? "Click one to see it bigger." : "Click it to see them all again.";
+    else if (pair) {
+      const [a, b] = media;
+      hint.textContent = (audio ? "Press X to swap while you listen." : MODES[prefs.mode][1])
+        + (a.file.hash === b.file.hash ? " These two files are identical." : "")
+        + (a.w && b.w && (a.w !== b.w || a.h !== b.h) ? " The two files have different sizes." : "");
+    } else hint.textContent = "";
+  }
+  /* Text. Every file or pair is one sheet of rows, and its line numbers are buttons for comments. */
+  let compared = null;
+  const textMode = () => prefs.text ?? (matchMedia("(max-width: 60rem)").matches ? "column" : "side");
+  function describeText() {
+    if (!media.every(m => m.lines)) return "";
+    if (media.every(m => m.failed)) return "";
+    const how = pair ? TEXT_MODES[textMode()][1]
+        + (media[0].file.hash === media[1].file.hash ? " These two files are identical." : compared?.every(row => row.same) ? " Only the line endings differ." : "")
+      : choice ? shown == null ? "Press a number to read one on its own." : "Press All to see them together." : "";
+    return `${how} Click a line number to comment on it.`.trim();
+  }
+  function arrangeText() {
+    if (!media.every(m => m.lines)) return;
+    const side = pair && textMode() === "side";
+    const groups = pair ? [media] : (shown == null ? media : [media[shown]]).map(m => [m]);
+    stage.replaceChildren(...groups.map(group => {
+      const most = Math.max(...group.map(m => m.lines.length));
+      const sheet = el("div", { className: "sheet" + (side ? " side" : ""), style: `--digits: ${String(most).length}` });
+      const tags = group.map(m => tag(item, m.i)).filter(Boolean), failed = group.filter(m => m.failed);
+      if (tags.length) sheet.append(el("div", { className: "heads" }, ...tags));
+      const draw = row => drawRow(row, group, side);
+      sheet.group = group;
+      if (failed.length) sheet.append(el("p", {}, `Can't show ${failed.map(m => m.file.path).join(" or ")}.`));
+      else if (!most) sheet.append(el("p", {}, group.length > 1 ? "Both files are empty." : "This file is empty."));
+      else if (!pair) sheet.append(...drawRows(group[0].lines.map((_, i) => ({ new: i, same: true })), draw));
+      else {
+        compared ??= compareText(...media.map(m => m.lines));
+        for (const { rows, folded } of foldRows(side ? compared : oneColumn(compared))) {
+          sheet.append(...(folded ? [moreRows(rows, draw, "unchanged")] : drawRows(rows, draw)));
+        }
+      }
+      return sheet;
+    }));
+    entry.notes.forEach(findLine);
+    markLines();
+    view.layout();
+    describe();
+  }
+  const drawRows = (rows, draw) =>
+    [...rows.slice(0, MOST_ROWS).map(draw), ...(rows.length > MOST_ROWS ? [moreRows(rows.slice(MOST_ROWS), draw, "more")] : [])];
+  function moreRows(rows, draw, word) {
+    const button = el("button", { type: "button", className: "fold" }, `Show ${rows.length} ${word} ${rows.length === 1 ? "line" : "lines"}`);
+    button.rows = rows;
+    button.open = () => {
+      const drawn = drawRows(rows, draw);
+      button.replaceWith(...drawn);
+      markLines();
+      return drawn[0];
+    };
+    button.onclick = () => button.open().querySelector(".no").focus({ preventScroll: true });
+    return button;
+  }
+  function drawRow(row, group, side) {
+    return el("div", { className: "row" }, ...(side ? ["old", "new"] : [row.new == null ? "old" : "new"]).map(which => {
+      const i = row[which], old = which === "old", m = old ? group[0] : group.at(-1);
+      if (i == null) return el("div", { className: "cell none" });
+      // An unchanged line is in both files. Its comment goes to the new one, whichever side you click.
+      const [file, line] = row.same ? [group.at(-1).i, row.new + 1] : [m.i, i + 1];
+      const words = row.words?.[old ? 0 : 1].map(([part, changed]) => changed ? el(old ? "del" : "ins", {}, part) : part);
+      return el("div", { className: "cell" + (row.same ? "" : " " + which) },
+        el("button", { type: "button", className: "no", tabIndex: -1, "data-at": `${file}:${line}`, "aria-label": `Comment on ${old && !row.same ? "old " : ""}line ${line}` }, i + 1),
+        el("span", { className: "sign" }, row.same ? "" : old ? "−" : "+"),
+        el("span", { className: "words" }, ...(words ?? [m.lines[i]])));
+    }));
+  }
+  /* The number of a commented line, unfolding the lines around it when needed. */
+  function findLine(note) {
+    const sheet = [...stage.children].find(sheet => sheet.group?.some(m => m.i === note.file)), which = pair && note.file === 0 ? "old" : "new";
+    for (;;) {
+      const found = sheet?.querySelector(`[data-at="${note.file}:${note.line}"]`);
+      const fold = !found && [...sheet?.querySelectorAll(".fold") ?? []].find(button => button.rows.some(row => row[which] === note.line - 1));
+      if (!fold) return found;
+      fold.open();
+    }
+  }
+  function markLines() {
+    const noted = new Set(entry.notes.map(note => `${note.file}:${note.line}`));
+    for (const no of stage.querySelectorAll(".no")) no.classList.toggle("noted", noted.has(no.dataset.at));
+    // Tab reaches one line number per sheet. The arrow keys move from there.
+    for (const sheet of stage.children) if (!sheet.querySelector(".no[tabindex='0']")) sheet.querySelector(".no")?.setAttribute("tabindex", 0);
+  }
+  if (text) {
+    stage.onclick = event => {
+      const no = event.target.closest(".no");
+      if (!no) return;
+      const [file, line] = no.dataset.at.split(":").map(Number);
+      const same = entry.notes.find(note => note.file === file && note.line === line);
+      if (same) write(fields.get(same));
+      else addNote({ line, file, text: "" });
+    };
+    stage.onkeydown = event => {
+      const next = { ArrowUp: "previousElementSibling", ArrowDown: "nextElementSibling" }[event.key], no = event.target.closest(".no");
+      if (!next || !no) return;
+      event.preventDefault();
+      let row = no.closest(".row"), to = null;
+      const column = [...row.children].indexOf(no.parentNode);
+      while (!to && (row = row[next])) to = row.matches(".row") ? row.children[column].querySelector(".no") : null;
+      if (!to) return;
+      no.tabIndex = -1;
+      to.tabIndex = 0;
+      to.focus();
+    };
+    for (const m of media) {
+      (async () => {
+        try {
+          const response = await fetch(m.file.url);
+          if (!response.ok) throw new Error(response.statusText);
+          m.lines = splitLines(await response.text());
+          m.size.textContent = `, ${plural(m.lines.length, "line")}`;
+        } catch {
+          m.failed = true;
+          m.lines = [];
+        }
+        if (current === view) arrange();
+      })();
+    }
   }
   view.layout = () => {
-    if (audio || !media.every(m => m.w)) return;
+    if (text) return stage.style.setProperty("--cols", Math.min(stage.children.length, Math.max(1, Math.floor(stage.clientWidth / 320))));
+    if (audio || !frames.length || !media.every(m => m.w)) return;
     let sizes = media.map(m => [m.w, m.h]);
     const w = Math.max(...sizes.map(s => s[0])), h = Math.max(...sizes.map(s => s[1]));
     // Same shape at another resolution, such as 1x against 2x, lines up at one size.
     if (pair && Math.abs(sizes[0][0] / sizes[0][1] - sizes[1][0] / sizes[1][1]) < .01) sizes = [[w, h], [w, h]];
-    if (!zoomPicked) zoom.value = h / w > 2.6 ? "width" : "fit";
-    const gap = frames.length > 1 ? 12 : 0;
-    const above = parseFloat(getComputedStyle(frames[0]).marginTop);
-    const roomW = (stage.clientWidth - gap) / frames.length, roomH = stage.clientHeight - above;
-    const scale = zoom.value === "fit" ? Math.min(2, roomW / w, roomH / h)
-      : zoom.value === "width" ? Math.min(1, (roomW - 16) / w) : +zoom.value;
-    for (const frame of frames) {
-      frame.style.width = Math.floor(w * scale) + "px";
-      frame.style.height = Math.floor(h * scale) + "px";
-      frame.classList.toggle("actual", scale > 1 && zoom.value === "2");
-      frame.querySelector(".divider")?.classList.toggle("centered", h * scale <= roomH);
+    const boxOf = frame => choice ? sizes[frame.media[0].i] : [w, h];
+    if (!zoomPicked) zoom.value = !choice && h / w > 2.6 ? "width" : "fit";
+    const above = parseFloat(getComputedStyle(frames[0].node).marginTop), gap = 12;
+    const room = cols => {
+      const rows = Math.ceil(frames.length / cols);
+      return [(stage.clientWidth - gap * (cols - 1)) / cols, (stage.clientHeight - gap * (rows - 1)) / rows - above];
+    };
+    const fit = (frame, cols) => Math.min(2, room(cols)[0] / boxOf(frame)[0], room(cols)[1] / boxOf(frame)[1]);
+    let cols = frames.length;
+    if (choice) {
+      const area = n => Math.min(...frames.map(frame => fit(frame, n)));
+      for (let n = frames.length - 1; n; n--) if (area(n) > area(cols)) cols = n;
     }
-    media.forEach((m, i) => {
-      m.node.style.width = sizes[i][0] / w * 100 + "%";
-      m.node.style.height = sizes[i][1] / h * 100 + "%";
-    });
+    stage.style.setProperty("--cols", cols);
+    const [roomW, roomH] = room(cols);
+    for (const frame of frames) {
+      const [bw, bh] = boxOf(frame);
+      const scale = zoom.value === "fit" ? fit(frame, cols) : zoom.value === "width" ? Math.min(1, (roomW - 16) / bw) : +zoom.value;
+      frame.node.style.width = Math.floor(bw * scale) + "px";
+      frame.node.style.height = Math.floor(bh * scale) + "px";
+      frame.node.classList.toggle("actual", scale > 1 && zoom.value === "2");
+      frame.node.querySelector(".divider")?.classList.toggle("centered", bh * scale <= roomH);
+      for (const m of frame.media) {
+        for (const node of [m.node, m.pins]) {
+          node.style.width = sizes[m.i][0] / bw * 100 + "%";
+          node.style.height = sizes[m.i][1] / bh * 100 + "%";
+        }
+      }
+    }
   };
   zoom.onchange = () => { zoomPicked = true; view.layout(); };
 
-  for (const m of media) {
+  for (const m of text ? [] : media) {
     const ready = (w, h) => {
       m.w = w; m.h = h;
       m.size.textContent = `, ${w} × ${h}`;
       view.layout();
       describe();
+      showNotes();
     };
     m.node.addEventListener("error", () => {
       if (current !== view) return;
+      m.failed = true;
       m.w ||= 640; m.h ||= 360;
-      const message = el("p", { className: "failed" }, `Can't load ${m.file.path}. Keep this page in the folder where it was made and check that the file is still there.`);
-      if (audio) stage.replaceChildren(message);
-      else m.layer.replaceChildren(message);
+      const message = el("p", { className: "failed" }, `Can't show ${m.file.path}. The file may be damaged, or this browser doesn't support its format.`);
+      if (!audio) m.layer.replaceChildren(message);
+      else if (!several) stage.replaceChildren(message);
       view.layout();
+      describe();
     });
-    if (m.node.tagName === "IMG") m.node.onload = () => ready(m.node.naturalWidth, m.node.naturalHeight);
-    if (m.node.tagName === "VIDEO") m.node.addEventListener("loadedmetadata", () => ready(m.node.videoWidth || 640, m.node.videoHeight || 360));
-    m.node.src = m.file.src;
+    if (item.kind === "image") m.node.onload = () => ready(m.node.naturalWidth || 640, m.node.naturalHeight || 360);
+    if (item.kind === "video") m.node.addEventListener("loadedmetadata", () => ready(m.node.videoWidth || 640, m.node.videoHeight || 360));
+    m.node.src = m.file.url;
   }
 
-  const modes = Object.entries(MODES).map(([mode, [text]], i) => {
-    const button = el("button", { type: "button", title: `${text} (${i + 1})`, "aria-pressed": compareMode === mode }, text);
-    button.onclick = () => {
-      compareMode = mode;
-      modes.forEach(other => other.setAttribute("aria-pressed", other === button));
-      save();
-      arrange();
-    };
+  /* The buttons above the picture: ways to compare, options to look at, or sounds to hear */
+  const modes = text ? TEXT_MODES : MODES;
+  const options = pair && !audio ? Object.values(modes).map(([text]) => text)
+    : audio ? several ? media.map(m => pair ? m.name : `${m.i + 1}`) : []
+    : choice ? ["All", ...media.map(m => `${m.i + 1}`)] : [];
+  const pick = i => {
+    if (audio) return hear(i);
+    if (choice) return show(i ? i - 1 : null);
+    prefs[text ? "text" : "mode"] = Object.keys(modes)[i];
+    keepPrefs();
+    markSwitch();
+    arrange();
+  };
+  const switches = options.map((text, i) => {
+    const button = el("button", { type: "button", title: choice && (audio || i) ? item.files[audio ? i : i - 1].label : text }, text);
+    button.onclick = () => pick(i);
     return button;
   });
+  function markSwitch() {
+    const on = audio ? heard : choice ? shown == null ? 0 : shown + 1 : Object.keys(modes).indexOf(text ? textMode() : prefs.mode);
+    switches.forEach((button, i) => button.setAttribute("aria-pressed", i === on));
+  }
+  function show(i) {
+    shown = i;
+    if (timed && i != null) hear(i);
+    markSwitch();
+    arrange();
+  }
+  const sound = el("select", {}, el("option", { value: -1 }, "Off"),
+    ...media.map(m => el("option", { value: m.i }, m.name ?? "On")));
+  const heardTag = el("span");
+  function hear(i) {
+    heard = i;
+    media.forEach((m, k) => m.node.muted = k !== i);
+    sound.value = i;
+    if (audio) { heardTag.replaceChildren(tag(item, i) ?? ""); markSwitch(); }
+  }
+  view.swap = () => {
+    if (audio && several) hear((heard + 1) % media.length);
+    else if (choice) show(shown == null ? 0 : shown + 1 < media.length ? shown + 1 : null);
+    else if (text) return;
+    else if (pair && prefs.mode === "flip") flip(1 - shown);
+    else if (pair) switches[2].click();
+  };
   const full = el("button", { type: "button", className: "full", title: "Full screen (F)", "aria-label": "Full screen" }, icon("full"), el("span", {}, "Full screen"));
-  full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen?.().catch(() => toast("This browser blocked full screen."));
+  full.onclick = () => document.fullscreenElement ? document.exitFullscreen() : $("viewer").requestFullscreen?.().catch(() => toast("This browser blocked full screen."));
 
   /* The answer */
   const heading = el("h1", { tabIndex: -1 }, item.title);
-  const changed = fresh => { save(); showBadge(item, fresh); refresh(); };
-  const advance = () => last ? goFinish() : go(items[index + 1]);
-  const verdicts = [["approve", audio ? "Sounds good" : "Looks good"], ["changes", "Needs changes"]].map(([kind, text]) => {
-    const button = el("button", { type: "button", className: "verdict " + kind }, icon(kind), text, el("small"));
-    button.onclick = () => {
-      clearTimeout(leaving);
-      entry.verdict = entry.verdict === kind ? null : kind;
-      changed(true);
-      if (entry.verdict === "approve") {
-        toast(`${item.title} marked as good`, 1800);
-        // Long enough to see the button light up before the next item opens.
-        leaving = setTimeout(advance, 550);
-      } else if (entry.verdict === "changes") comment.focus();
-    };
+  const changed = fresh => { save(); showBadge(item, fresh); refreshAnswer(); };
+  // The next item without an answer. Skipping only looks ahead, so a skipped item doesn't come straight back.
+  const target = () => {
+    const undone = other => other !== item && !statusOf(other);
+    return items.slice(index + 1).find(undone) ?? (statusOf(item) ? items.find(undone) : null);
+  };
+  const advance = () => target() ? go(target()) : goFinish();
+  function decide(verdict, option = null) {
+    clearTimeout(leaving);
+    const again = entry.verdict === verdict && entry.pick === option;
+    entry.verdict = again ? null : verdict;
+    entry.pick = again ? null : option;
+    changed(true);
+    if (again) return;
+    if (verdict === "changes") return write(comment);
+    toast(choice ? `Picked option ${option + 1}` : `${item.title} marked as good`, 1800);
+    // Long enough to see the button light up before the next item opens.
+    leaving = setTimeout(advance, 550);
+  }
+  const answers = choice
+    ? [...media.map(m => ["approve", m.i, m.file.label]), ["changes", null, "None of these"]]
+    : [["approve", null, audio ? "Sounds good" : "Looks good"], ["changes", null, "Needs changes"]];
+  const verdicts = answers.map(([verdict, option, text]) => {
+    const button = el("button", { type: "button", className: `verdict ${option == null ? verdict : "option"}` },
+      option == null ? icon(verdict) : el("b", {}, option + 1), el("span", {}, text), el("small"));
+    button.onclick = () => decide(verdict, option);
     return button;
   });
   const comment = el("textarea", { value: entry.comment });
-  comment.oninput = () => { clearTimeout(leaving); entry.comment = comment.value; changed(true); };
+  comment.oninput = () => { entry.comment = comment.value; changed(true); };
   const commentLabel = el("span");
   const back = el("button", { type: "button", disabled: index === 0, title: "Back (K)" }, icon("back"), "Back");
   const next = el("button", { type: "button" });
   back.onclick = () => go(items[index - 1]);
   next.onclick = advance;
-  function refresh() {
-    const kinds = ["approve", "changes"], decided = statusOf(item);
+  function refreshAnswer() {
+    const decided = statusOf(item);
     verdicts.forEach((button, i) => {
-      button.setAttribute("aria-pressed", entry.verdict === kinds[i]);
-      button.lastChild.textContent = entry.verdict === kinds[i] ? "Your answer" : "";
+      const on = entry.verdict === answers[i][0] && entry.pick === answers[i][1];
+      button.setAttribute("aria-pressed", on);
+      button.lastChild.textContent = on ? "Your answer" : "";
     });
     commentLabel.textContent = entry.verdict === "changes" ? "What should change?" : "Comment, if you have one";
-    comment.placeholder = entry.verdict === "changes" ? "For example: too dark on the left, make it brighter." : "";
+    comment.placeholder = entry.verdict === "changes" ? text ? "For example: too formal, make it shorter." : "For example: too dark on the left, make it brighter." : "";
     next.classList.toggle("push", !!decided);
-    next.title = last ? "Finish review (J)" : decided ? "Next (J)" : "Skip (J)";
-    next.replaceChildren(last ? "Finish" : decided ? "Next" : "Skip", icon("next"));
+    const word = !target() ? "Finish" : decided ? "Next" : "Skip";
+    next.title = `${word} (J)`;
+    next.replaceChildren(word, icon("next"));
   }
+
+  /* Notes on a time, a spot, or both, or on a line of text */
+  const list = el("ul", { className: "stamps" });
+  const fields = new Map();
+  function showNotes() {
+    if (timed) entry.notes.sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+    if (text) entry.notes.sort((a, b) => a.line - b.line || a.file - b.file);
+    fields.clear();
+    for (const m of media) m.pins.replaceChildren();
+    list.replaceChildren(...entry.notes.map(note => {
+      const name = noteName(entry, note);
+      const which = note.file != null && several ? `, ${(media[note.file]?.name ?? "").toLowerCase()}` : "";
+      const jump = el("button", { type: "button", title: text ? "Show this line" : note.t == null ? "Show this spot" : "Go to this moment" }, name + which);
+      const remove = el("button", { type: "button", "aria-label": `Remove comment. ${name}` }, "Remove");
+      const field = el("textarea", { value: note.text, rows: 2, "aria-label": `Comment. ${name}` });
+      jump.onclick = () => {
+        if (note.t != null) { player.pause(); player.seek(note.t); }
+        if (choice && note.file != null && !audio) show(note.file);
+        else if (audio && several && note.file != null) hear(note.file);
+        else if (pair && prefs.mode === "flip" && note.x != null) flip(note.file);
+        if (text) findLine(note)?.scrollIntoView({ block: "center" });
+        media[note.file]?.pins.querySelector(`[data-name="${name}"]`)?.scrollIntoView({ block: "center", inline: "center" });
+      };
+      remove.onclick = () => {
+        entry.notes.splice(entry.notes.indexOf(note), 1);
+        changed();
+        showNotes();
+        (addTime ?? addPin ?? comment).focus();
+      };
+      field.oninput = () => { note.text = field.value; changed(true); };
+      fields.set(note, field);
+      if (note.x != null) media[note.file]?.pins.append(marker(note, name, field));
+      return el("li", {}, jump, remove, field);
+    }));
+    if (text) markLines();
+    view.showTime?.();
+  }
+  function addNote(note) {
+    clearTimeout(leaving);
+    entry.notes.push(note);
+    showNotes();
+    write(fields.get(note));
+  }
+  function marker(note, name, field) {
+    const node = el("button", { type: "button", className: "pin", "aria-label": `${name}. Arrow keys move it`, "data-name": name }, name.match(/\d+/)[0]);
+    node.note = note;
+    const place = () => { node.style.left = note.x / note.w * 100 + "%"; node.style.top = note.y / note.h * 100 + "%"; };
+    place();
+    node.onclick = () => write(field);
+    node.onkeydown = event => {
+      const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (!by) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = Math.max(1, Math.round(note.w / 200));
+      note.x = Math.min(note.w, Math.max(0, note.x + by[0] * step));
+      note.y = Math.min(note.h, Math.max(0, note.y + by[1] * step));
+      place();
+      save();
+    };
+    return node;
+  }
+  const addPin = audio || text ? null : el("button", { type: "button", className: "stamp-add", title: "Pin a spot (P)", "aria-pressed": false }, icon("pin"), `Pin a spot on the ${NOUNS[item.kind]}`);
+  function stopPin() {
+    if (!pinning) return false;
+    pinning = false;
+    addPin.setAttribute("aria-pressed", false);
+    for (const node of stage.querySelectorAll(".pinner")) node.remove();
+    describe();
+    return true;
+  }
+  view.stopPin = stopPin;
+  if (addPin) addPin.onclick = () => {
+    if (stopPin()) return;
+    clearTimeout(leaving);
+    player?.pause();
+    pinning = true;
+    addPin.setAttribute("aria-pressed", true);
+    for (const frame of frames) {
+      const pinner = el("button", { type: "button", className: "pinner", "aria-label": "Choose the spot. Enter picks the middle" });
+      pinner.onclick = event => {
+        const m = frame.at(event), box = m.pins.getBoundingClientRect();
+        // A keyboard press has no position, so it lands in the middle. Arrow keys move the pin from there.
+        const part = (at, from, size) => event.detail ? Math.min(1, Math.max(0, (at - from) / size)) : .5;
+        const note = { x: Math.round(part(event.clientX, box.left, box.width) * m.w), y: Math.round(part(event.clientY, box.top, box.height) * m.h), w: m.w, h: m.h, file: m.i, text: "" };
+        if (timed) note.t = player.position;
+        stopPin();
+        addNote(note);
+      };
+      frame.node.append(pinner);
+    }
+    describe();
+    stage.scrollIntoView({ block: "nearest" });
+    frames[0].node.querySelector(".pinner").focus({ preventScroll: true });
+  };
+  view.addPin = text ? () => stage.querySelector(".no[tabindex='0']")?.focus() : addPin?.onclick;
+
+  const said = entry.earlier && saidLines(item, entry.earlier);
   const form = el("div", {},
-    el("p", { className: "question", id: "question" }, QUESTIONS[item.kind]),
+    entry.earlier ? el("div", { className: "earlier" },
+      el("strong", {}, "This is a new version. Last time you said:"),
+      ...(entry.earlier.verdict && entry.earlier.pick == null ? [SAID[entry.earlier.verdict]] : []).concat(said).map(line => el("p", {}, line))) : null,
+    el("p", { className: "question", id: "question" }, choice ? "Which one is best?" : pair ? "Is the new version good?" : `Is this ${NOUNS[item.kind]} good?`),
     el("div", { className: "verdicts", role: "group", "aria-labelledby": "question" }, ...verdicts),
     el("label", { className: "field" }, commentLabel, comment));
+  // Stay on this item once a comment box is open, or the next item takes the typing as shortcuts.
+  form.addEventListener("focusin", event => { if (event.target.tagName === "TEXTAREA") clearTimeout(leaving); });
 
-  /* Playback and time notes */
+  /* Playback */
+  let addTime = null;
   if (timed) {
     const scrub = el("input", { type: "range", min: 0, max: 0, step: "any", value: 0, "aria-label": "Position" });
-    const track = el("div", { className: "track" }, scrub);
+    const ticks = el("span");
+    const track = el("div", { className: "track" }, scrub, ticks);
     const play = el("button", { type: "button", className: "play", title: "Play or pause (Space)" });
     const step = (by, text, key) => {
       const button = el("button", { type: "button", title: `${text} (${key})`, "aria-label": text }, icon(by < 0 ? "back" : "next"), "Frame");
       if (by > 0) button.append(button.firstChild);
-      button.onclick = () => player.step(by / 30);
+      button.onclick = () => player.step(by);
       return button;
     };
     const time = el("span", { className: "time" });
     const speed = el("select", {}, ...[.25, .5, 1, 2].map(value => el("option", { value, selected: value === 1 }, value + "x")));
     const loop = el("button", { type: "button", "aria-pressed": false, title: "Play again and again" }, "Repeat");
-    const sound = el("select", {}, ...(pair ? ["Off", "Before", "After"] : ["Off", "On"]).map((text, i, all) => el("option", { value: i - 1, selected: i === all.length - 1 }, text)));
-    const add = el("button", { type: "button", className: "stamp-add", title: "Comment on this moment (N)" });
-    const list = el("ul", { className: "stamps" });
+    const volume = el("input", { type: "range", className: "volume", min: 0, max: 1, step: .05, value: prefs.volume, "aria-label": "Volume" });
+    addTime = el("button", { type: "button", className: "stamp-add", title: "Comment on this moment (N)" });
     const ring = svg("0 0 100 100", "ring", [
       { d: "M50 2a48 48 0 0 1 0 96a48 48 0 0 1 0-96" },
       { d: "M50 2a48 48 0 0 1 0 96a48 48 0 0 1 0-96", pathLength: 1, "stroke-dasharray": "0 1" }]);
@@ -1073,74 +1789,67 @@ function openItem(item) {
       }
       time.textContent = `${at} of ${clock(total)}`;
       ring.lastChild.setAttribute("stroke-dasharray", `${total ? player.position / total : 0} 1`);
-      add.textContent = `Comment on ${at}`;
-      const ticks = total + ":" + entry.stamps.map(stamp => stamp.t);
-      if (ticks === ticksFor) return;
-      ticksFor = ticks;
-      track.replaceChildren(scrub, ...(total ? entry.stamps : []).map(stamp =>
-        el("i", { style: `left:calc(8px + (100% - 16px) * ${Math.min(1, stamp.t / total)})` })));
+      addTime.textContent = `Comment on ${at}`;
+      for (const m of media) for (const pin of m.pins.children) pin.hidden = Math.abs(pin.note.t - player.position) > .15;
+      const wanted = total + ":" + entry.notes.map(note => note.t);
+      if (wanted === ticksFor) return;
+      ticksFor = wanted;
+      ticks.replaceChildren(...(total ? entry.notes : []).map(note =>
+        el("i", { style: `left:calc(8px + (100% - 16px) * ${Math.min(1, note.t / total)})` })));
     };
-    const showStamps = () => {
-      entry.stamps.sort((a, b) => a.t - b.t);
-      list.replaceChildren(...entry.stamps.map(stamp => {
-        const at = clock(stamp.t);
-        const jump = el("button", { type: "button", title: "Go to this moment" }, `At ${at}`);
-        const remove = el("button", { type: "button", "aria-label": `Remove comment at ${at}` }, "Remove");
-        const text = el("textarea", { value: stamp.text, rows: 2, "aria-label": `Comment at ${at}` });
-        jump.onclick = () => { player.pause(); player.seek(stamp.t); };
-        remove.onclick = () => {
-          entry.stamps.splice(entry.stamps.indexOf(stamp), 1);
-          changed();
-          showStamps();
-          add.focus();
-        };
-        text.oninput = () => { clearTimeout(leaving); stamp.text = text.value; changed(true); };
-        stamp.field = () => text;
-        return el("li", {}, jump, remove, text);
-      }));
-      view.showTime();
-    };
-    add.onclick = () => {
-      clearTimeout(leaving);
+    addTime.onclick = () => {
       player.pause();
-      const same = entry.stamps.find(stamp => clock(stamp.t) === clock(player.position));
-      const stamp = same ?? { t: player.position, text: "" };
-      if (!same) { entry.stamps.push(stamp); showStamps(); }
-      stamp.field().focus();
+      const file = audio && several ? heard : undefined;
+      const same = entry.notes.find(note => note.x == null && note.file === file && clock(note.t) === clock(player.position));
+      if (same) write(fields.get(same));
+      else addNote({ t: player.position, file, text: "" });
     };
-    view.addStamp = add.onclick;
+    view.addTime = addTime.onclick;
     scrub.oninput = () => player.seek(+scrub.value);
     play.onclick = player.toggle;
     speed.onchange = () => player.setRate(+speed.value);
+    volume.oninput = () => {
+      prefs.volume = +volume.value;
+      for (const m of media) m.node.volume = prefs.volume;
+      keepPrefs();
+    };
     loop.onclick = () => {
       const on = loop.getAttribute("aria-pressed") !== "true";
       loop.setAttribute("aria-pressed", on);
       player.setLoop(on);
     };
-    sound.onchange = () => media.forEach((m, i) => m.node.muted = i !== +sound.value);
+    sound.onchange = () => hear(+sound.value);
     screen.append(el("div", { className: "transport" }, track,
       ...(audio ? [] : [play, step(-1, "Back one frame", ","), step(1, "Forward one frame", ".")]), time,
-      loop, el("label", {}, "Speed", speed), audio ? null : el("label", {}, "Sound", sound)));
-    if (audio) stage.append(el("div", { className: "listen" }, play));
-    form.append(add, list);
-    showStamps();
+      loop, el("label", {}, "Speed", speed), ...(audio ? [el("label", {}, "Volume", volume)] : [el("label", {}, "Sound", sound), volume])));
+    if (audio) stage.append(el("div", { className: "listen" }, play, heardTag));
+    hear(heard);
   }
+  form.append(...[addTime, addPin, list].filter(Boolean));
 
   const about = [prose(item.note), prose(item.section.description)].filter(Boolean);
   const pairs = rows => el("dl", {}, ...rows.flatMap(([key, ...value]) => [el("dt", {}, key), el("dd", {}, ...value)]));
   const facts = [
     ...(item.section.title ? [["Group", item.section.title]] : []),
     ...media.map(m => [m.name ?? "File", m.file.path, m.size]),
-    ...Object.entries(item.meta ?? {}).map(([key, value]) => [key, String(value)]),
+    ...Object.entries(item.meta ?? {}),
   ];
-  const keys = [["A", verdicts[0].childNodes[1].data], ["R", "Needs changes"], ["C", "Write a comment"], ["J or →", "Next"], ["K or ←", "Back"],
-    ...(pair ? [["1, 2, 3", "Change how you compare"]] : []),
-    ...(timed ? [["Space", "Play or pause"], ["N", "Comment on this moment"]] : []),
+  const keys = [
+    ...(choice ? [[`1 to ${media.length}`, "Pick that option"], ["R", "None of these"]] : [["A", answers[0][2]], ["R", "Needs changes"]]),
+    ["C", "Write a comment"], ["J", "Next item without an answer"], ["K", "Back"], ["← or →", "Item before or after"],
+    ...(pair && !audio ? [[text ? "1 or 2" : "1 to 4", "Change how you compare"]] : []),
+    ...(pair && audio ? [["1 or 2", "Hear before or after"]] : []),
+    ...(several && !(text && pair) ? [["X", choice ? "See or hear the next option" : "Swap before and after"]] : []),
+    ...(audio ? [] : [["P", text ? "Go to the line numbers. ↑ and ↓ move, Enter comments" : "Pin a spot"]]),
+    ...(timed ? [["Space", "Play or pause"], [", or .", audio ? "Back or forward 5 seconds" : "Back or forward one frame"], ["N", "Comment on this moment"]] : []),
     ...(audio ? [] : [["F", "Full screen"]]), ["Esc", "All items"]];
 
+  const bare = audio && !several;
+  if (bare) screen.classList.add("alone");
   $("viewer").replaceChildren(
-    ...(audio ? [] : [el("div", { className: "tools" },
-      pair ? el("div", { className: "modes", role: "group", "aria-label": "Compare" }, ...modes) : null, hint, zoom, full)]),
+    ...(bare ? [] : [el("div", { className: "tools" },
+      switches.length ? el("div", { className: "modes", role: "group", "aria-label": audio ? "Hear" : choice ? "Show" : "Compare" }, ...switches) : null,
+      hint, ...(audio ? [] : text ? [full] : [zoom, full]))]),
     screen,
     el("section", { className: "panel", "aria-label": "Your answer" },
       el("div", { className: "answer" }, heading,
@@ -1149,58 +1858,137 @@ function openItem(item) {
         el("details", {}, el("summary", {}, "Keyboard shortcuts"), pairs(keys))),
       el("div", { className: "pager" }, back, el("span", {}, `${index + 1} of ${items.length}`), next)),
     strip);
-  refresh();
-  if (!audio) { arrange(); stageSize.observe(stage); }
-  Object.assign(view, { modes, full, verdicts, comment, heading, back, next });
+  refreshAnswer();
+  markSwitch();
+  if (audio) describe();
+  else { arrange(); stageSize.observe(stage); }
+  showNotes();
+  Object.assign(view, {
+    comment, heading, back, next, full: audio ? null : full,
+    step: by => audio ? player.skip(by * 5) : player?.step(by),
+    approve: () => choice ? (audio ? heard : shown) != null && verdicts[audio ? heard : shown].click() : verdicts[0].click(),
+    reject: () => verdicts.at(-1).click(),
+    number: i => choice ? media[i] && verdicts[i].click() : switches[i]?.click(),
+  });
 }
 
 /* Every item in order, under the picture. Kept between items so it holds its scroll position. */
 const strip = el("nav", { className: "strip", "aria-label": "Items" });
 function buildStrip() {
-  items.forEach((item, i) => {
+  strip.replaceChildren(...items.map((item, i) => {
     const node = tile(item);
     if (i && items[i - 1].section !== item.section) node.classList.add("first");
-    strip.append(node);
-  });
+    return node;
+  }));
 }
 
-/* Navigation. The open page lives in the URL hash, so reload and Back work. */
-const go = item => { location.hash = encodeURIComponent(item.id); };
-const goFinish = () => { location.hash = FINISH; };
-function goHome() {
-  history.pushState(null, "", location.href.split("#")[0]);
-  route();
+/* Navigation. The address is #/label/board, then @round for an older round, then the item. */
+const FINISH = "-finish"; // Item ids never start with a dash.
+const go = item => { location.hash = link(item); };
+const goFinish = () => { location.hash = home() + "/" + FINISH; };
+const goHome = () => { location.hash = home(); };
+const goBoards = () => { location.hash = "/"; };
+
+function showPage(name) {
+  if (document.fullscreenElement && name !== "viewer") document.exitFullscreen();
+  if (name !== "viewer") { closeItem(); $("viewer").replaceChildren(); }
+  document.body.className = name;
+  for (const id of ["dashboard", "home", "viewer", "finish"]) $(id).hidden = id !== name;
 }
-function route() {
-  let id = location.hash.slice(1);
-  try { id = decodeURIComponent(id); } catch {}
+async function openBoard(label, slug, round) {
+  while (saving) await saving;
+  await refresh();
+  const latest = boards.find(entry => entry.labelSlug === label && entry.slug === slug);
+  if (!latest) return false;
+  open = latest;
+  if (round && round !== latest.round) {
+    const { labelSlug, rounds } = latest;
+    open = prepare({ ...await (await call(`${boardUrl(latest)}/${round}`)).json(), label: latest.label, labelSlug, slug, rounds, pinned: true });
+  }
+  items = itemsOf(open.board);
+  byId = new Map(items.map(item => [item.id, item]));
+  tiles = new Map(items.map(item => [item.id, []]));
+  review = matchAnswers(items, open.answers);
+  $("name").textContent = open.board.title + (open.pinned ? `, round ${open.round}` : "");
+  $("round").replaceChildren(...open.rounds.toReversed().map((n, i) => el("option", { value: n, selected: n === open.round }, `Round ${n}` + (i ? "" : ", newest"))));
+  $("round").hidden = open.rounds.length < 2;
+  buildStrip();
+  return true;
+}
+let routes = 0;
+async function route() {
+  const turn = ++routes;
+  const [, label, name, id] = location.hash.slice(1).split("/").map(part => { try { return decodeURIComponent(part); } catch { return part; } });
+  try {
+    if (!label || !name) {
+      while (saving) await saving;
+      await refresh();
+      if (turn !== routes) return;
+      if (!saveFailed) open = null; // Answers that couldn't be saved stay in memory.
+      showPage("dashboard");
+      document.title = "Review board";
+      buildDashboard();
+      return;
+    }
+    const [slug, round] = name.split("@");
+    if (open?.labelSlug !== label || open.slug !== slug || (round ? +round !== open.round : open.pinned)) {
+      closeItem();
+      const found = await openBoard(label, slug, +round);
+      if (turn !== routes) return;
+      if (!found) { toast("That board is no longer here."); return goBoards(); }
+    }
+  } catch (error) {
+    if (turn !== routes) return;
+    if (!(error instanceof TypeError)) { toast(error.message, 8000); return goBoards(); }
+    showPage("dashboard"); // fetch throws a TypeError when nothing answers.
+    return buildDashboard(true);
+  }
+  document.title = open.board.title;
   const item = byId.get(id);
-  const page = item ? "viewer" : id === FINISH && items.length ? "finish" : "home";
-  if (document.fullscreenElement && page !== "viewer") document.exitFullscreen();
-  document.body.className = page;
-  for (const name of ["home", "viewer", "finish"]) $(name).hidden = name !== page;
-  $("name").textContent = BOARD.title;
+  $("to-home").lastChild.data = item || id === FINISH ? "All items" : "All boards";
   if (item) {
     const left = strip.scrollLeft;
+    showPage("viewer");
     openItem(item);
+    $("viewer").scrollTop = 0;
     strip.scrollLeft = left;
     items.forEach((other, i) => other === item ? strip.children[i].setAttribute("aria-current", "page") : strip.children[i].removeAttribute("aria-current"));
     const here = strip.children[items.indexOf(item)];
     strip.scrollTo({ left: here.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + here.offsetWidth / 2, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     current.heading.focus({ preventScroll: true });
+  } else if (id === FINISH) {
+    showPage("finish");
+    buildFinish().focus({ preventScroll: true });
+    $("finish").scrollTop = 0;
   } else {
-    closeItem();
-    $("viewer").replaceChildren();
-    if (page === "finish") {
-      buildFinish().focus({ preventScroll: true });
-      $("finish").scrollTop = 0;
-    }
+    showPage("home");
+    tiles.forEach((nodes, key) => tiles.set(key, nodes.filter(node => strip.contains(node))));
+    buildHome();
+    applyFilters();
   }
+  items.forEach(it => showBadge(it));
+  showTally();
 }
 $("to-home").prepend(icon("back"));
-$("to-home").onclick = goHome;
+$("to-home").onclick = () => document.body.className === "home" ? goBoards() : goHome();
 $("to-finish").onclick = goFinish;
+$("round").onchange = event => {
+  const n = +event.target.value;
+  location.hash = `${boardUrl(open)}${n === open.rounds.at(-1) ? "" : "@" + n}`;
+};
 addEventListener("hashchange", route);
+
+/* Coming back to this tab picks up what agents added in the meantime. */
+addEventListener("focus", async () => {
+  const before = JSON.stringify(boards);
+  try { await refresh(); } catch { return; }
+  if (document.body.className === "dashboard") {
+    if (JSON.stringify(boards) !== before) buildDashboard();
+  } else if (open && !open.pinned) {
+    const newest = boards.find(entry => entry.labelSlug === open.labelSlug && entry.slug === open.slug);
+    if (newest?.round > open.round) toast(`Round ${newest.round} is ready. Open this board again from All boards.`, 8000);
+  }
+});
 
 addEventListener("keydown", event => {
   if (!current || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1212,34 +2000,32 @@ addEventListener("keydown", event => {
   if (target.tagName === "SELECT") return;
   if (event.key === " " && ["BUTTON", "SUMMARY"].includes(target.tagName)) return;
   if (event.key.startsWith("Arrow") && target.type === "range") return;
-  const step = by => () => current.player?.step(by / 30);
+  const neighbor = by => () => { const item = items[items.indexOf(current.item) + by]; if (item) go(item); };
   const actions = {
     j: () => current.next.click(),
     k: () => current.back.click(),
-    ArrowRight: () => current.next.click(),
-    ArrowLeft: () => current.back.click(),
-    a: () => current.verdicts[0].click(),
-    r: () => current.verdicts[1].click(),
-    c: () => current.comment.focus(),
-    f: () => current.full.click(),
-    n: () => current.addStamp?.(),
+    ArrowRight: neighbor(1),
+    ArrowLeft: neighbor(-1),
+    a: () => current.approve(),
+    r: () => current.reject(),
+    c: () => write(current.comment),
+    f: () => current.full?.click(),
+    n: () => current.addTime?.(),
+    p: () => current.addPin?.(),
+    x: () => current.swap(),
     " ": () => current.player?.toggle(),
-    ",": step(-1),
-    ".": step(1),
-    Escape: () => { if (!document.fullscreenElement) goHome(); },
+    ",": () => current.step(-1),
+    ".": () => current.step(1),
+    Escape: () => { if (!current.stopPin() && !document.fullscreenElement) goHome(); },
   };
-  if (isPair(current.item)) ["1", "2", "3"].forEach((key, i) => actions[key] = () => current.modes[i].click());
-  const action = actions[event.key.length === 1 ? event.key.toLowerCase() : event.key];
-  if (!action || (event.key === " " && !current.player)) return;
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const action = /^[1-9]$/.test(key) ? () => current.number(key - 1) : actions[key];
+  if (!action || (key === " " && !current.player)) return;
   event.preventDefault();
-  action();
+  // Holding a key would answer again and again.
+  if (!event.repeat || key.startsWith("Arrow") || key === "," || key === ".") action();
 });
 
-load();
-buildHome();
-buildStrip();
-items.forEach(item => showBadge(item));
-showTally();
 route();
 </script>
 </body>

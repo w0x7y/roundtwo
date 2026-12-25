@@ -1,24 +1,32 @@
-use crate::model::{Board, Item, ItemKind, Manifest, ManifestItem, MediaRef, Section};
+use crate::model::{
+    Board, Item, Manifest, ManifestItem, MediaKind, MediaRef, Section, Shape,
+};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::env;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Larger text files would make the page slow to compare.
+const MAX_TEXT: u64 = 2 * 1024 * 1024;
+
+/// Media that browsers can't show or this tool doesn't handle. Named in a warning instead of vanishing.
+const UNSUPPORTED: [&str; 17] = [
+    "heic", "heif", "tif", "tiff", "bmp", "psd", "exr", "tga", "mkv", "avi", "wmv", "flv", "mpg",
+    "mpeg", "aac", "aiff", "wma",
+];
+
 pub struct LoadOptions {
     pub input_dir: PathBuf,
-    pub output_file: PathBuf,
     pub manifest_path: Option<PathBuf>,
     pub title_override: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum MediaFamily {
-    Image,
-    Video,
-    Audio,
+#[derive(Debug)]
+pub struct Loaded {
+    pub board: Board,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,20 +35,35 @@ enum Side {
     After,
 }
 
-struct PairBucket {
+/// Files that share a name and kind, split by side.
+#[derive(Default)]
+struct Group {
+    stem: String,
+    before: Vec<PathBuf>,
+    after: Vec<PathBuf>,
+}
+
+#[derive(Default)]
+struct Listing {
     before: Option<PathBuf>,
     after: Option<PathBuf>,
-    base_stem: String,
+    dirs: Vec<(String, PathBuf)>,
+    media: Vec<(PathBuf, MediaKind)>,
+    /// Everything else that might be text. Read only where a text item can come from.
+    others: Vec<PathBuf>,
 }
 
-struct ScannedFile {
-    canon: PathBuf,
-    rel_key: String,
-    display_stem: String,
-    family: MediaFamily,
+struct Builder {
+    root: PathBuf,
+    consumed: HashSet<PathBuf>,
+    seen_dirs: HashSet<PathBuf>,
+    item_ids: HashSet<String>,
+    notes: Vec<PathBuf>,
+    used_notes: HashSet<PathBuf>,
+    warnings: Vec<String>,
 }
 
-pub fn load_board(opts: &LoadOptions) -> Result<Board, String> {
+pub fn load_board(opts: &LoadOptions) -> Result<Loaded, String> {
     if !opts.input_dir.exists() {
         return Err(format!(
             "Input directory does not exist: {}",
@@ -54,148 +77,96 @@ pub fn load_board(opts: &LoadOptions) -> Result<Board, String> {
         ));
     }
 
-    let root_canon = fs::canonicalize(&opts.input_dir)
+    let root = fs::canonicalize(&opts.input_dir)
         .map_err(|e| format!("Failed to resolve {}: {e}", opts.input_dir.display()))?;
-    let output_dir = resolve_output_dir(&opts.output_file)?;
-    let manifest = load_manifest(&root_canon, opts.manifest_path.as_deref())?;
+    let manifest = load_manifest(&root, opts.manifest_path.as_deref())?.unwrap_or_default();
+    let mut builder = Builder {
+        consumed: HashSet::new(),
+        seen_dirs: HashSet::from([root.clone()]),
+        item_ids: HashSet::new(),
+        notes: Vec::new(),
+        used_notes: HashSet::new(),
+        warnings: Vec::new(),
+        root,
+    };
 
-    let title = opts
-        .title_override
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
+    let title = clean(opts.title_override.as_deref())
+        .or_else(|| clean(manifest.title.as_deref()))
         .or_else(|| {
-            manifest
-                .as_ref()
-                .and_then(|m| m.title.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
+            let name = builder.root.file_name()?;
+            Some(humanize_name(&name.to_string_lossy()))
         })
-        .unwrap_or_else(|| {
-            root_canon
-                .file_name()
-                .map(|n| humanize_name(&n.to_string_lossy()))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Review Board".to_string())
-        });
+        .unwrap_or_else(|| "Review Board".to_string());
 
-    let summary = manifest
-        .as_ref()
-        .and_then(|m| m.summary.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .or_else(|| load_root_summary(&root_canon));
-
-    let mut used_section_ids = HashSet::new();
-    let mut used_item_ids = HashSet::new();
-    let mut consumed = HashSet::new();
-    let mut sections = Vec::new();
-
-    if let Some(m) = manifest {
-        let has_explicit = !m.sections.is_empty() || !m.items.is_empty();
-
-        if !m.items.is_empty() {
-            let mut items = Vec::with_capacity(m.items.len());
-            for item in &m.items {
-                items.push(build_manifest_item(
-                    &root_canon,
-                    &output_dir,
-                    item,
-                    &mut consumed,
-                    &mut used_item_ids,
-                )?);
-            }
-            let section_title = if m.sections.is_empty() && !m.include_unlisted {
-                None
-            } else {
-                Some("Main".to_string())
-            };
-            let id = unique_slug("overview", &mut used_section_ids);
-            sections.push(Section {
-                id,
-                title: section_title,
-                description: None,
-                items,
-            });
-        }
-
-        for (idx, sec) in m.sections.iter().enumerate() {
-            let mut items = Vec::with_capacity(sec.items.len());
-            for item in &sec.items {
-                items.push(build_manifest_item(
-                    &root_canon,
-                    &output_dir,
-                    item,
-                    &mut consumed,
-                    &mut used_item_ids,
-                )?);
-            }
-            if items.is_empty() {
-                continue;
-            }
-            let base_id = sec
-                .id
-                .as_deref()
-                .or(sec.title.as_deref())
-                .map(slugify)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("section-{}", idx + 1));
-            let id = unique_slug(&base_id, &mut used_section_ids);
-            sections.push(Section {
-                id,
-                title: sec.title.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned),
-                description: sec
-                    .description
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned),
-                items,
-            });
-        }
-
-        if !has_explicit || m.include_unlisted {
-            let scanned = scan_workspace(
-                &root_canon,
-                &output_dir,
-                &mut consumed,
-                &mut used_section_ids,
-                &mut used_item_ids,
-                !sections.is_empty(),
-            )?;
-            sections.extend(scanned);
-        }
+    let summary_files = ["overview.md", "notes.md"].map(|name| builder.root.join(name));
+    let summary = if manifest.summary.is_some() {
+        // An empty summary is a way to ask for none.
+        builder.used_notes.extend(summary_files);
+        clean(manifest.summary.as_deref())
     } else {
-        sections = scan_workspace(
-            &root_canon,
-            &output_dir,
-            &mut consumed,
-            &mut used_section_ids,
-            &mut used_item_ids,
-            false,
-        )?;
+        summary_files.iter().find_map(|path| builder.read_note(path))
+    };
+
+    let mut sections = Vec::new();
+    if !manifest.items.is_empty() {
+        let alone = manifest.sections.is_empty() && !manifest.include_unlisted;
+        sections.push(Section {
+            title: (!alone).then(|| "Main".to_string()),
+            description: None,
+            items: builder.manifest_items(&manifest.items)?,
+        });
+    }
+    for (index, section) in manifest.sections.iter().enumerate() {
+        let title = clean(section.title.as_deref());
+        if section.items.is_empty() {
+            return Err(format!(
+                "Manifest section {} has no items. Put its items under [[sections.items]], or remove the section",
+                title.map_or_else(|| (index + 1).to_string(), |t| format!("\"{t}\""))
+            ));
+        }
+        sections.push(Section {
+            title,
+            description: clean(section.description.as_deref()),
+            items: builder.manifest_items(&section.items)?,
+        });
+    }
+    if sections.is_empty() || manifest.include_unlisted {
+        let scanned = builder.scan_root(!sections.is_empty())?;
+        sections.extend(scanned);
     }
 
-    let total_items: usize = sections.iter().map(|s| s.items.len()).sum();
-    if total_items == 0 {
+    if sections.iter().all(|s| s.items.is_empty()) {
         return Err(format!(
             "No supported media files found in {}",
-            root_canon.display()
+            builder.root.display()
         ));
     }
 
-    let board_id = make_board_id(&root_canon, &title, &sections)?;
-    Ok(Board {
-        id: board_id,
-        title,
-        summary,
-        generated_at: format_utc_now(),
-        source_dir: root_canon.to_string_lossy().into_owned(),
-        sections,
+    for note in std::mem::take(&mut builder.notes) {
+        if !builder.used_notes.contains(&note) {
+            let path = builder.display(&note);
+            builder.warn(format!("Note not used, no item matches its name: {path}"));
+        }
+    }
+
+    Ok(Loaded {
+        board: Board {
+            title,
+            summary,
+            generated_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            source_dir: builder.root.to_string_lossy().into_owned(),
+            sections,
+        },
+        warnings: builder.warnings,
     })
+}
+
+fn clean(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 fn load_manifest(
@@ -237,662 +208,533 @@ fn load_manifest(
     Ok(Some(manifest))
 }
 
-fn build_manifest_item(
-    root_canon: &Path,
-    output_dir: &Path,
-    entry: &ManifestItem,
-    consumed: &mut HashSet<PathBuf>,
-    used_item_ids: &mut HashSet<String>,
-) -> Result<Item, String> {
-    let has_pair = entry.before.is_some() || entry.after.is_some();
-    let has_single = entry.media.is_some();
-
-    if has_pair && has_single {
-        return Err("Manifest item cannot specify both `media` and `before`/`after`".to_string());
-    }
-    if !has_pair && !has_single {
-        return Err("Manifest item must specify either `media` or both `before` and `after`".to_string());
+impl Builder {
+    fn warn(&mut self, text: String) {
+        self.warnings.push(text);
     }
 
-    if has_pair {
-        let before_raw = entry
-            .before
-            .as_deref()
-            .ok_or_else(|| "Manifest pair item is missing `before`".to_string())?;
-        let after_raw = entry
-            .after
-            .as_deref()
-            .ok_or_else(|| "Manifest pair item is missing `after`".to_string())?;
+    fn display(&self, path: &Path) -> String {
+        display_rel_path(path.strip_prefix(&self.root).unwrap_or(path))
+    }
 
-        let before_canon = safe_resolve_under(root_canon, before_raw)?;
-        let after_canon = safe_resolve_under(root_canon, after_raw)?;
+    fn manifest_items(&mut self, entries: &[ManifestItem]) -> Result<Vec<Item>, String> {
+        entries.iter().map(|entry| self.manifest_item(entry)).collect()
+    }
 
-        let before_family = classify_media(&before_canon)
-            .ok_or_else(|| format!("Unsupported media file in `before`: {before_raw}"))?;
-        let after_family = classify_media(&after_canon)
-            .ok_or_else(|| format!("Unsupported media file in `after`: {after_raw}"))?;
+    fn manifest_item(&mut self, entry: &ManifestItem) -> Result<Item, String> {
+        let label = |text: &Option<String>, fallback: &str| {
+            Some(clean(text.as_deref()).unwrap_or_else(|| fallback.to_string()))
+        };
+        let (shape, files) = match (&entry.before, &entry.after, &entry.media, &entry.options) {
+            (Some(before), Some(after), None, None) => (
+                Shape::Pair,
+                vec![
+                    (before, label(&entry.before_label, "Before")),
+                    (after, label(&entry.after_label, "After")),
+                ],
+            ),
+            (None, None, Some(media), None) => {
+                (Shape::Single, vec![(media, clean(entry.label.as_deref()))])
+            }
+            (None, None, None, Some(options)) => {
+                let labels = entry.option_labels.as_deref().unwrap_or_default();
+                if options.len() < 2 {
+                    return Err("Manifest `options` needs at least two files".to_string());
+                }
+                if !labels.is_empty() && labels.len() != options.len() {
+                    return Err(format!(
+                        "Manifest `option_labels` has {} labels for {} options",
+                        labels.len(),
+                        options.len()
+                    ));
+                }
+                let named = options.iter().enumerate().map(|(i, option)| {
+                    let own = clean(labels.get(i).map(String::as_str));
+                    (option, own.or_else(|| Some(default_title(Path::new(option), false))))
+                });
+                (Shape::Choice, named.collect())
+            }
+            _ => {
+                return Err(format!(
+                    "Manifest item {:?} must set exactly one of `media`, both `before` and `after`, or `options`",
+                    entry.title.as_deref().or(entry.id.as_deref()).unwrap_or("without a title")
+                ));
+            }
+        };
 
-        if before_family != after_family {
-            return Err(format!(
-                "Mismatched media types in pair: {before_raw} and {after_raw}"
+        let mut kind = None;
+        let mut resolved = Vec::with_capacity(files.len());
+        for (raw, label) in files {
+            let path = safe_resolve_under(&self.root, raw)?;
+            let this = classify_media(&path)
+                .or_else(|| is_text(&path).then_some(MediaKind::Text))
+                .ok_or_else(|| format!("Unsupported media file, or text over 2 MB: {raw}"))?;
+            if *kind.get_or_insert(this) != this {
+                return Err(format!("Mismatched media types in one item: {raw}"));
+            }
+            resolved.push((path, label));
+        }
+        let kind = kind.ok_or("Manifest item has no files")?;
+
+        let last = &resolved[resolved.len() - 1].0;
+        let title = clean(entry.title.as_deref()).unwrap_or_else(|| default_title(last, shape == Shape::Pair));
+        for (set, needs, field) in [
+            (entry.label.is_some(), Shape::Single, "label"),
+            (entry.before_label.is_some(), Shape::Pair, "before_label"),
+            (entry.after_label.is_some(), Shape::Pair, "after_label"),
+            (entry.option_labels.is_some(), Shape::Choice, "option_labels"),
+        ] {
+            if set && needs != shape {
+                self.warn(format!("`{field}` has no effect on this type of item: {title}"));
+            }
+        }
+
+        let mut item = self.item(title, kind, shape, resolved, clean(entry.note.as_deref()))?;
+        if let Some(id) = entry.id.as_deref().map(slugify).filter(|id| !id.is_empty()) {
+            self.item_ids.remove(&item.id);
+            item.id = unique_slug(&id, &mut self.item_ids);
+        }
+        item.meta = entry.meta.clone();
+        Ok(item)
+    }
+
+    fn item(
+        &mut self,
+        title: String,
+        kind: MediaKind,
+        shape: Shape,
+        paths: Vec<(PathBuf, Option<String>)>,
+        note: Option<String>,
+    ) -> Result<Item, String> {
+        // Look even when the manifest has its own note, so the file it replaces doesn't count as unused.
+        let found = match shape {
+            Shape::Choice => None,
+            _ => paths.last().and_then(|(path, _)| self.find_note(path, kind, shape == Shape::Pair)),
+        };
+        let note = note.or(found);
+        let mut files = Vec::with_capacity(paths.len());
+        for (path, label) in paths {
+            files.push(self.media_ref(&path, kind, label)?);
+            if kind == MediaKind::Text {
+                self.used_notes.insert(path.clone());
+            }
+            self.consumed.insert(path);
+        }
+        if shape == Shape::Pair && files[0].hash == files[1].hash {
+            self.warn(format!(
+                "Before and after are the same file content, so check the new capture: {}",
+                files[1].path
             ));
         }
-
-        let kind = match before_family {
-            MediaFamily::Image => ItemKind::ImagePair,
-            MediaFamily::Video => ItemKind::VideoPair,
-            MediaFamily::Audio => {
-                return Err(format!(
-                    "Audio files cannot be paired as before/after: {before_raw}"
-                ));
-            }
-        };
-
-        consumed.insert(before_canon.clone());
-        consumed.insert(after_canon.clone());
-
-        let fallback_stem = after_canon
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "item".to_string());
-        let title = entry
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| humanize_name(&fallback_stem));
-        let base_id = entry
-            .id
-            .as_deref()
-            .map(slugify)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| slugify(&title));
-        let id = unique_slug(&base_id, used_item_ids);
-
-        let before_ref = make_media_ref(
-            root_canon,
-            output_dir,
-            &before_canon,
-            Some(
-                entry
-                    .before_label
-                    .as_deref()
-                    .unwrap_or("Before")
-                    .to_string(),
-            ),
-        );
-        let after_ref = make_media_ref(
-            root_canon,
-            output_dir,
-            &after_canon,
-            Some(entry.after_label.as_deref().unwrap_or("After").to_string()),
-        );
-
-        let note = entry
-            .note
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| find_sibling_note(&after_canon, root_canon, false));
-
         Ok(Item {
-            id,
+            id: unique_slug(&slugify(&title), &mut self.item_ids),
             title,
             kind,
-            before: Some(before_ref),
-            after: Some(after_ref),
-            media: None,
+            shape,
+            files,
             note,
-            meta: entry.meta.clone(),
-        })
-    } else {
-        let media_raw = entry.media.as_deref().unwrap();
-        let media_canon = safe_resolve_under(root_canon, media_raw)?;
-        let family = classify_media(&media_canon)
-            .ok_or_else(|| format!("Unsupported media file in `media`: {media_raw}"))?;
-        let kind = match family {
-            MediaFamily::Image => ItemKind::Image,
-            MediaFamily::Video => ItemKind::Video,
-            MediaFamily::Audio => ItemKind::Audio,
-        };
-
-        consumed.insert(media_canon.clone());
-
-        let fallback_stem = media_canon
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "item".to_string());
-        let title = entry
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| humanize_name(&fallback_stem));
-        let base_id = entry
-            .id
-            .as_deref()
-            .map(slugify)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| slugify(&title));
-        let id = unique_slug(&base_id, used_item_ids);
-
-        let media_ref = make_media_ref(
-            root_canon,
-            output_dir,
-            &media_canon,
-            entry
-                .label
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned),
-        );
-
-        let note = entry
-            .note
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| find_sibling_note(&media_canon, root_canon, false));
-
-        Ok(Item {
-            id,
-            title,
-            kind,
-            before: None,
-            after: None,
-            media: Some(media_ref),
-            note,
-            meta: entry.meta.clone(),
+            meta: BTreeMap::new(),
         })
     }
-}
 
-fn scan_workspace(
-    root_canon: &Path,
-    output_dir: &Path,
-    consumed: &mut HashSet<PathBuf>,
-    used_section_ids: &mut HashSet<String>,
-    used_item_ids: &mut HashSet<String>,
-    has_prior_sections: bool,
-) -> Result<Vec<Section>, String> {
-    let mut sections = Vec::new();
+    fn media_ref(&self, path: &Path, kind: MediaKind, label: Option<String>) -> Result<MediaRef, String> {
+        let hash = hash_file(path)?;
+        // Text always goes out as plain text, whatever the file is.
+        let extension = if kind == MediaKind::Text { "txt".to_string() } else { extension(path) };
+        Ok(MediaRef {
+            src: format!("{hash}.{extension}"),
+            path: self.display(path),
+            label,
+            hash,
+        })
+    }
 
-    let root_items = scan_section_dir(
-        root_canon,
-        root_canon,
-        output_dir,
-        consumed,
-        used_item_ids,
-        true,
-    )?;
+    fn read_note(&mut self, path: &Path) -> Option<String> {
+        let text = clean(Some(&fs::read_to_string(path).ok()?))?;
+        self.used_notes.insert(fs::canonicalize(path).ok()?);
+        Some(text)
+    }
 
-    let mut subdirs = Vec::new();
-    for entry in fs::read_dir(root_canon)
-        .map_err(|e| format!("Failed to read {}: {e}", root_canon.display()))?
-    {
-        let entry = entry.map_err(|e| format!("Directory entry error: {e}"))?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if is_ignored_dir_name(&name)
-            || name.eq_ignore_ascii_case("before")
-            || name.eq_ignore_ascii_case("after")
+    /// Looks beside the file, then under the shared name of an inline pair, then beside the
+    /// `Before/` or `After/` folder at the same subfolder path.
+    fn find_note(&mut self, media: &Path, kind: MediaKind, pair: bool) -> Option<String> {
+        let parent = media.parent()?;
+        let stem = stem_of(media);
+        let mut bases = Vec::new();
+        // Text files next to a text item are items themselves.
+        if kind != MediaKind::Text {
+            bases.push(parent.join(&stem));
+        }
+        if pair && let Some((shared, _)) = parse_pair_stem(&stem) {
+            bases.push(parent.join(shared));
+        }
+        let folders: Vec<_> = parent.strip_prefix(&self.root).ok()?.components().collect();
+        if let Some(at) = folders
+            .iter()
+            .position(|c| side_of_dir(&c.as_os_str().to_string_lossy()).is_some())
         {
-            continue;
+            let mut base = self.root.clone();
+            base.extend(&folders[..at]);
+            base.extend(&folders[at + 1..]);
+            bases.push(base.join(&stem));
         }
-        let Ok(canon) = fs::canonicalize(&path) else {
-            continue;
-        };
-        if !canon.starts_with(root_canon) || !canon.is_dir() {
-            continue;
-        }
-        subdirs.push((name, canon));
-    }
-    subdirs.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-
-    let mut sub_sections = Vec::new();
-    for (name, dir_canon) in subdirs {
-        let items = scan_section_dir(
-            root_canon,
-            &dir_canon,
-            output_dir,
-            consumed,
-            used_item_ids,
-            false,
-        )?;
-        if items.is_empty() {
-            continue;
-        }
-        let title = humanize_dir_name(&name);
-        let id = unique_slug(&slugify(&title), used_section_ids);
-        let description = load_section_description(&dir_canon);
-        sub_sections.push(Section {
-            id,
-            title: Some(title),
-            description,
-            items,
-        });
-    }
-
-    if !root_items.is_empty() {
-        let root_title = if sub_sections.is_empty() && !has_prior_sections {
-            None
-        } else if has_prior_sections {
-            Some("Additional items".to_string())
-        } else {
-            Some("Main".to_string())
-        };
-        let id = unique_slug(
-            root_title.as_deref().unwrap_or("items"),
-            used_section_ids,
-        );
-        sections.push(Section {
-            id,
-            title: root_title,
-            description: None,
-            items: root_items,
-        });
-    }
-
-    sections.extend(sub_sections);
-    Ok(sections)
-}
-
-fn scan_section_dir(
-    root_canon: &Path,
-    section_dir: &Path,
-    output_dir: &Path,
-    consumed: &mut HashSet<PathBuf>,
-    used_item_ids: &mut HashSet<String>,
-    is_root: bool,
-) -> Result<Vec<Item>, String> {
-    let mut items = Vec::new();
-
-    let mut before_dir: Option<PathBuf> = None;
-    let mut after_dir: Option<PathBuf> = None;
-    let mut direct_files: Vec<PathBuf> = Vec::new();
-    let mut nested_dirs: Vec<PathBuf> = Vec::new();
-
-    for entry in fs::read_dir(section_dir)
-        .map_err(|e| format!("Failed to read {}: {e}", section_dir.display()))?
-    {
-        let entry = entry.map_err(|e| format!("Directory entry error: {e}"))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        let Ok(canon) = fs::canonicalize(entry.path()) else {
-            continue;
-        };
-        if !canon.starts_with(root_canon) {
-            continue;
-        }
-        if canon.is_dir() {
-            if is_ignored_dir_name(&name) {
-                continue;
-            }
-            if name.eq_ignore_ascii_case("before") && before_dir.is_none() {
-                before_dir = Some(canon);
-            } else if name.eq_ignore_ascii_case("after") && after_dir.is_none() {
-                after_dir = Some(canon);
-            } else if !is_root {
-                nested_dirs.push(canon);
-            }
-        } else if canon.is_file() && !consumed.contains(&canon) {
-            direct_files.push(canon);
-        }
-    }
-
-    // 1. Pair Before/ and After/ subdirectories if present.
-    if before_dir.is_some() || after_dir.is_some() {
-        let mut before_map: BTreeMap<String, ScannedFile> = BTreeMap::new();
-        let mut after_map: BTreeMap<String, ScannedFile> = BTreeMap::new();
-
-        if let Some(ref bdir) = before_dir {
-            for f in collect_media_recursive(root_canon, bdir, bdir, consumed)? {
-                before_map.entry(f.rel_key.clone()).or_insert(f);
-            }
-        }
-        if let Some(ref adir) = after_dir {
-            for f in collect_media_recursive(root_canon, adir, adir, consumed)? {
-                after_map.entry(f.rel_key.clone()).or_insert(f);
-            }
-        }
-
-        let mut all_keys: Vec<String> = before_map
-            .keys()
-            .chain(after_map.keys())
-            .cloned()
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        all_keys.sort_by(|a, b| natural_cmp(a, b));
-
-        for key in all_keys {
-            match (before_map.remove(&key), after_map.remove(&key)) {
-                (Some(bf), Some(af))
-                    if bf.family == af.family
-                        && matches!(bf.family, MediaFamily::Image | MediaFamily::Video) =>
+        for base in bases {
+            for ext in ["md", "txt"] {
+                let mut name = base.clone().into_os_string();
+                name.push(format!(".{ext}"));
+                let path = PathBuf::from(name);
+                if !self.is_description(&path)
+                    && let Some(text) = self.read_note(&path)
                 {
-                    consumed.insert(bf.canon.clone());
-                    consumed.insert(af.canon.clone());
-                    let title = humanize_rel_stem(&af.display_stem);
-                    let id = unique_slug(&slugify(&title), used_item_ids);
-                    let kind = match bf.family {
-                        MediaFamily::Image => ItemKind::ImagePair,
-                        MediaFamily::Video => ItemKind::VideoPair,
-                        MediaFamily::Audio => unreachable!(),
-                    };
-                    let note = find_note_by_stem(section_dir, &af.display_stem, is_root)
-                        .or_else(|| find_sibling_note(&af.canon, root_canon, false));
-                    items.push(Item {
-                        id,
-                        title,
-                        kind,
-                        before: Some(make_media_ref(
-                            root_canon,
-                            output_dir,
-                            &bf.canon,
-                            Some("Before".to_string()),
-                        )),
-                        after: Some(make_media_ref(
-                            root_canon,
-                            output_dir,
-                            &af.canon,
-                            Some("After".to_string()),
-                        )),
-                        media: None,
-                        note,
-                        meta: BTreeMap::new(),
-                    });
+                    return Some(text);
                 }
-                (Some(bf), Some(af)) => {
-                    push_standalone(
-                        &mut items,
-                        root_canon,
-                        output_dir,
-                        section_dir,
-                        bf,
-                        Some("Before"),
-                        consumed,
-                        used_item_ids,
-                        is_root,
-                    );
-                    push_standalone(
-                        &mut items,
-                        root_canon,
-                        output_dir,
-                        section_dir,
-                        af,
-                        Some("After"),
-                        consumed,
-                        used_item_ids,
-                        is_root,
-                    );
-                }
-                (Some(bf), None) => {
-                    push_standalone(
-                        &mut items,
-                        root_canon,
-                        output_dir,
-                        section_dir,
-                        bf,
-                        Some("Before"),
-                        consumed,
-                        used_item_ids,
-                        is_root,
-                    );
-                }
-                (None, Some(af)) => {
-                    push_standalone(
-                        &mut items,
-                        root_canon,
-                        output_dir,
-                        section_dir,
-                        af,
-                        Some("After"),
-                        consumed,
-                        used_item_ids,
-                        is_root,
-                    );
-                }
-                (None, None) => {}
             }
         }
+        None
     }
 
-    // 2. Collect loose files in this folder (and nested non-before/after folders inside subsections).
-    nested_dirs.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
-    for nd in nested_dirs {
-        for f in collect_media_recursive(root_canon, &nd, section_dir, consumed)? {
-            direct_files.push(f.canon);
-        }
-    }
-
-    direct_files.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
-
-    // Group *-before/*-after and before-*/after-* filenames within the same parent directory.
-    let mut pair_buckets: BTreeMap<(PathBuf, String, MediaFamily), PairBucket> = BTreeMap::new();
-    let mut singles: Vec<(PathBuf, MediaFamily)> = Vec::new();
-
-    for file in direct_files {
-        if consumed.contains(&file) {
-            continue;
-        }
-        let Some(family) = classify_media(&file) else {
-            continue;
+    /// The board summary and the section descriptions, which never double as item notes.
+    fn is_description(&self, path: &Path) -> bool {
+        let Ok(rel) = path.strip_prefix(&self.root) else {
+            return false;
         };
-        let stem = file
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if matches!(family, MediaFamily::Image | MediaFamily::Video)
-            && let Some((base_stem, side)) = parse_pair_stem(&stem)
-        {
-            let parent = file.parent().unwrap_or(section_dir).to_path_buf();
-            let key = (parent, base_stem.to_ascii_lowercase(), family);
-            let entry = pair_buckets.entry(key).or_insert_with(|| PairBucket {
-                before: None,
-                after: None,
-                base_stem,
-            });
-            match side {
-                Side::Before if entry.before.is_none() => entry.before = Some(file),
-                Side::After if entry.after.is_none() => entry.after = Some(file),
-                _ => singles.push((file, family)),
-            }
-            continue;
-        }
-        singles.push((file, family));
-    }
-
-    let mut loose_items: Vec<(String, Item)> = Vec::new();
-
-    for ((parent, _lower, family), bucket) in pair_buckets {
-        match (bucket.before, bucket.after) {
-            (Some(bf), Some(af)) => {
-                consumed.insert(bf.clone());
-                consumed.insert(af.clone());
-                let base_stem = bucket.base_stem;
-                let title = humanize_name(&base_stem);
-                let id = unique_slug(&slugify(&title), used_item_ids);
-                let kind = match family {
-                    MediaFamily::Image => ItemKind::ImagePair,
-                    MediaFamily::Video => ItemKind::VideoPair,
-                    MediaFamily::Audio => unreachable!(),
-                };
-                let note = find_note_by_stem(&parent, &base_stem, is_root && parent == root_canon);
-                loose_items.push((
-                    base_stem,
-                    Item {
-                        id,
-                        title,
-                        kind,
-                        before: Some(make_media_ref(
-                            root_canon,
-                            output_dir,
-                            &bf,
-                            Some("Before".to_string()),
-                        )),
-                        after: Some(make_media_ref(
-                            root_canon,
-                            output_dir,
-                            &af,
-                            Some("After".to_string()),
-                        )),
-                        media: None,
-                        note,
-                        meta: BTreeMap::new(),
-                    },
-                ));
-            }
-            (Some(bf), None) => singles.push((bf, family)),
-            (None, Some(af)) => singles.push((af, family)),
-            (None, None) => {}
+        let parts: Vec<_> = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+        match parts.as_slice() {
+            [name] => name == "overview.md" || name == "notes.md",
+            [dir, name] => name == "notes.md" && side_of_dir(dir).is_none(),
+            _ => false,
         }
     }
 
-    for (file, family) in singles {
-        if consumed.contains(&file) {
-            continue;
-        }
-        consumed.insert(file.clone());
-        let stem = file
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "item".to_string());
-        let title = humanize_name(&stem);
-        let id = unique_slug(&slugify(&title), used_item_ids);
-        let kind = match family {
-            MediaFamily::Image => ItemKind::Image,
-            MediaFamily::Video => ItemKind::Video,
-            MediaFamily::Audio => ItemKind::Audio,
-        };
-        let note = find_sibling_note(&file, root_canon, is_root);
-        loose_items.push((
-            stem,
-            Item {
-                id,
-                title,
-                kind,
-                before: None,
-                after: None,
-                media: Some(make_media_ref(root_canon, output_dir, &file, None)),
-                note,
-                meta: BTreeMap::new(),
-            },
-        ));
-    }
+    /// Reads one folder in natural order and warns about anything a reviewer would miss.
+    fn list(&mut self, dir: &Path) -> Result<Listing, String> {
+        let mut names = fs::read_dir(dir)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|e| e.file_name()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|e| format!("Failed to read {}: {e}", dir.display()))?;
+        names.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
 
-    loose_items.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-    items.extend(loose_items.into_iter().map(|(_, item)| item));
-    Ok(items)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_standalone(
-    items: &mut Vec<Item>,
-    root_canon: &Path,
-    output_dir: &Path,
-    section_dir: &Path,
-    file: ScannedFile,
-    label: Option<&str>,
-    consumed: &mut HashSet<PathBuf>,
-    used_item_ids: &mut HashSet<String>,
-    is_root: bool,
-) {
-    consumed.insert(file.canon.clone());
-    let title = humanize_rel_stem(&file.display_stem);
-    let id = unique_slug(&slugify(&title), used_item_ids);
-    let kind = match file.family {
-        MediaFamily::Image => ItemKind::Image,
-        MediaFamily::Video => ItemKind::Video,
-        MediaFamily::Audio => ItemKind::Audio,
-    };
-    let note = find_note_by_stem(section_dir, &file.display_stem, is_root)
-        .or_else(|| find_sibling_note(&file.canon, root_canon, false));
-    items.push(Item {
-        id,
-        title,
-        kind,
-        before: None,
-        after: None,
-        media: Some(make_media_ref(
-            root_canon,
-            output_dir,
-            &file.canon,
-            label.map(ToOwned::to_owned),
-        )),
-        note,
-        meta: BTreeMap::new(),
-    });
-}
-
-fn collect_media_recursive(
-    root_canon: &Path,
-    dir: &Path,
-    base: &Path,
-    consumed: &HashSet<PathBuf>,
-) -> Result<Vec<ScannedFile>, String> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(cur) = stack.pop() {
-        let mut entries: Vec<_> = fs::read_dir(&cur)
-            .map_err(|e| format!("Failed to read {}: {e}", cur.display()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("Directory entry error: {e}"))?;
-        entries.sort_by(|a, b| {
-            natural_cmp(
-                &a.file_name().to_string_lossy(),
-                &b.file_name().to_string_lossy(),
-            )
-        });
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
+        let mut out = Listing::default();
+        let mut notes = Vec::new();
+        for name in names {
+            let path = dir.join(&name);
+            let name = name.to_string_lossy().into_owned();
             if name.starts_with('.') {
                 continue;
             }
-            let Ok(canon) = fs::canonicalize(entry.path()) else {
-                continue;
-            };
-            if !canon.starts_with(root_canon) {
-                continue;
-            }
-            if canon.is_dir() {
-                if !is_ignored_dir_name(&name) {
-                    stack.push(canon);
-                }
-            } else if canon.is_file() && !consumed.contains(&canon) {
-                let Some(family) = classify_media(&canon) else {
+            let shown = self.display(&path);
+            let canon = match fs::canonicalize(&path) {
+                Ok(canon) if canon.starts_with(&self.root) => canon,
+                Ok(_) => {
+                    self.warn(format!("Skipped a link that leads outside the input folder: {shown}"));
                     continue;
-                };
-                let rel = canon.strip_prefix(base).unwrap_or(&canon);
-                let stem_path = rel.with_extension("");
-                let display_stem = display_rel_path(&stem_path);
-                let rel_key = display_stem.to_ascii_lowercase();
-                out.push(ScannedFile {
-                    canon,
-                    rel_key,
-                    display_stem,
-                    family,
+                }
+                Err(e) => {
+                    self.warn(format!("Skipped {shown}: {e}"));
+                    continue;
+                }
+            };
+            if canon.is_dir() {
+                if matches!(name.as_str(), "target" | "node_modules" | "__pycache__") {
+                    self.warn(format!("Skipped folder: {shown}"));
+                } else if !self.seen_dirs.insert(canon.clone()) {
+                    // A link back to a folder that is already on the board.
+                } else {
+                    match side_of_dir(&name) {
+                        Some(Side::Before) if out.before.is_none() => out.before = Some(canon),
+                        Some(Side::After) if out.after.is_none() => out.after = Some(canon),
+                        _ => out.dirs.push((name, canon)),
+                    }
+                }
+            } else if let Some(kind) = classify_media(&canon) {
+                if !self.consumed.contains(&canon) {
+                    out.media.push((canon, kind));
+                }
+            } else {
+                let ext = extension(&canon);
+                if UNSUPPORTED.contains(&ext.as_str()) {
+                    self.warn(format!("Skipped unsupported media format: {shown}"));
+                } else if matches!(ext.as_str(), "md" | "txt")
+                    && !stem_of(&canon).eq_ignore_ascii_case("readme")
+                {
+                    notes.push(canon.clone());
+                }
+                if !UNSUPPORTED.contains(&ext.as_str()) && !self.consumed.contains(&canon) {
+                    out.others.push(canon);
+                }
+            }
+        }
+        // Text files in folders without media are not meant for the board.
+        if !out.media.is_empty() || out.before.is_some() || out.after.is_some() {
+            self.notes.extend(notes);
+        }
+        Ok(out)
+    }
+
+    fn scan_root(&mut self, has_prior_sections: bool) -> Result<Vec<Section>, String> {
+        let root = self.root.clone();
+        let mut listing = self.list(&root)?;
+        let dirs = std::mem::take(&mut listing.dirs);
+        let root_items = self.scan_listing(listing, "")?;
+
+        let mut sections = Vec::new();
+        for (name, dir) in dirs {
+            let items = self.scan_dir(&dir, "")?;
+            if !items.is_empty() {
+                sections.push(Section {
+                    title: Some(humanize_dir_name(&name)),
+                    description: self.read_note(&dir.join("notes.md")),
+                    items,
                 });
             }
         }
+        if !root_items.is_empty() {
+            let title = if has_prior_sections {
+                Some("Additional items".to_string())
+            } else {
+                (!sections.is_empty()).then(|| "Main".to_string())
+            };
+            sections.insert(
+                0,
+                Section {
+                    title,
+                    description: None,
+                    items: root_items,
+                },
+            );
+        }
+        Ok(sections)
     }
-    out.sort_by(|a, b| natural_cmp(&a.rel_key, &b.rel_key));
-    Ok(out)
+
+    /// Scans a folder and everything below it. Deeper folders show up in the item titles.
+    fn scan_dir(&mut self, dir: &Path, prefix: &str) -> Result<Vec<Item>, String> {
+        let mut listing = self.list(dir)?;
+        let dirs = std::mem::take(&mut listing.dirs);
+        let mut items = self.scan_listing(listing, prefix)?;
+        for (name, dir) in dirs {
+            let prefix = format!("{prefix}{} / ", humanize_dir_name(&name));
+            items.extend(self.scan_dir(&dir, &prefix)?);
+        }
+        Ok(items)
+    }
+
+    fn scan_listing(&mut self, listing: Listing, prefix: &str) -> Result<Vec<Item>, String> {
+        // 1. Before/ and After/ folders pair by relative path.
+        let mut groups: BTreeMap<(String, MediaKind), Group> = BTreeMap::new();
+        for (side, dir) in [(Side::Before, listing.before), (Side::After, listing.after)] {
+            let Some(dir) = dir else { continue };
+            let mut files = Vec::new();
+            self.collect(&dir, "", &mut files)?;
+            for (stem, path, kind) in files {
+                add_to_group(&mut groups, stem, path, kind, side);
+            }
+        }
+        let mut items = self.group_items(groups, prefix, true)?;
+
+        // 2. Loose files pair by name, such as hud-before.png and hud-after.png.
+        let mut groups: BTreeMap<(String, MediaKind), Group> = BTreeMap::new();
+        let mut singles = Vec::new();
+        let media_stems: HashSet<_> = listing.media.iter().map(|(path, _)| stem_of(path)).collect();
+        for (path, kind) in listing.media {
+            match parse_pair_stem(&stem_of(&path)) {
+                Some((base, side)) => add_to_group(&mut groups, base, path, kind, side),
+                None => singles.push((stem_of(&path), path, kind)),
+            }
+        }
+        // Text pairs only when both sides exist, because loose text files are usually notes.
+        for path in listing.others.iter().filter(|path| !media_stems.contains(&stem_of(path))) {
+            if let Some((base, side)) = parse_pair_stem(&stem_of(path)) {
+                let name = with_extension_of(&base, path);
+                add_to_group(&mut groups, name, path.clone(), MediaKind::Text, side);
+            }
+        }
+        groups.retain(|(_, kind), group| {
+            *kind != MediaKind::Text
+                || (!group.before.is_empty()
+                    && !group.after.is_empty()
+                    && group.before.iter().chain(&group.after).all(|path| is_text(path)))
+        });
+        // Half a pair keeps its full name and sorts with the other loose files.
+        groups.retain(|(_, kind), group| {
+            let paired = !group.before.is_empty() && !group.after.is_empty();
+            if !paired {
+                let files = group.before.drain(..).chain(group.after.drain(..));
+                singles.extend(files.map(|path| (stem_of(&path), path, *kind)));
+            }
+            paired
+        });
+        let mut loose = Vec::new();
+        for (key, group) in groups {
+            let stem = group.stem.clone();
+            let found = self.group_items(BTreeMap::from([(key, group)]), prefix, false)?;
+            loose.extend(found.into_iter().map(|item| (stem.clone(), item)));
+        }
+        for (stem, path, kind) in singles {
+            let title = format!("{prefix}{}", humanize_name(&stem));
+            let item = self.item(title, kind, Shape::Single, vec![(path, None)], None)?;
+            loose.push((stem, item));
+        }
+        loose.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+        items.extend(loose.into_iter().map(|(_, item)| item));
+        Ok(items)
+    }
+
+    fn collect(
+        &mut self,
+        dir: &Path,
+        prefix: &str,
+        out: &mut Vec<(String, PathBuf, MediaKind)>,
+    ) -> Result<(), String> {
+        let listing = self.list(dir)?;
+        let media_stems: HashSet<_> = listing.media.iter().map(|(path, _)| stem_of(path)).collect();
+        for (path, kind) in listing.media {
+            out.push((format!("{prefix}{}", stem_of(&path)), path, kind));
+        }
+        for path in listing.others {
+            let note = matches!(extension(&path).as_str(), "md" | "txt");
+            if note && media_stems.contains(&stem_of(&path)) {
+                continue;
+            }
+            if is_text(&path) {
+                let name = with_extension_of(&stem_of(&path), &path);
+                out.push((format!("{prefix}{name}"), path, MediaKind::Text));
+            } else {
+                let shown = self.display(&path);
+                self.warn(format!("Skipped a file that isn't an image, video, sound or text up to 2 MB: {shown}"));
+            }
+        }
+        let nested = [("Before", listing.before), ("After", listing.after)]
+            .into_iter()
+            .filter_map(|(name, dir)| Some((name.to_string(), dir?)));
+        for (name, dir) in listing.dirs.into_iter().chain(nested) {
+            self.collect(&dir, &format!("{prefix}{name}/"), out)?;
+        }
+        Ok(())
+    }
+
+    fn group_items(
+        &mut self,
+        groups: BTreeMap<(String, MediaKind), Group>,
+        prefix: &str,
+        nested_names: bool,
+    ) -> Result<Vec<Item>, String> {
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by(|a, b| natural_cmp(&a.0.0, &b.0.0).then(a.0.1.cmp(&b.0.1)));
+
+        let mut items = Vec::new();
+        for ((_, kind), mut group) in groups {
+            let name = if kind == MediaKind::Text {
+                // File names mean something as they are, so only the folders get prettier.
+                match group.stem.rsplit_once('/') {
+                    Some((folders, name)) => format!("{} / {name}", humanize_rel_stem(folders)),
+                    None => group.stem.clone(),
+                }
+            } else if nested_names {
+                humanize_rel_stem(&group.stem)
+            } else {
+                humanize_name(&group.stem)
+            };
+            let title = format!("{prefix}{name}");
+            let paired = !group.before.is_empty() && !group.after.is_empty();
+            if paired {
+                // With shot.png and shot.jpg on one side, pair the one that matches the other side.
+                let (b, a) = group
+                    .before
+                    .iter()
+                    .enumerate()
+                    .find_map(|(b, before)| {
+                        let same = |after: &PathBuf| extension(after) == extension(before);
+                        Some((b, group.after.iter().position(same)?))
+                    })
+                    .unwrap_or((0, 0));
+                let files = vec![
+                    (group.before.remove(b), Some("Before".to_string())),
+                    (group.after.remove(a), Some("After".to_string())),
+                ];
+                items.push(self.item(title.clone(), kind, Shape::Pair, files, None)?);
+            }
+            for (label, paths) in [("Before", group.before), ("After", group.after)] {
+                for path in paths {
+                    if paired {
+                        let shown = self.display(&path);
+                        self.warn(format!(
+                            "Shown on its own, because another file has the same name: {shown}"
+                        ));
+                    }
+                    let files = vec![(path, Some(label.to_string()))];
+                    items.push(self.item(title.clone(), kind, Shape::Single, files, None)?);
+                }
+            }
+        }
+        Ok(items)
+    }
 }
 
-fn classify_media(path: &Path) -> Option<MediaFamily> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "svg" => Some(MediaFamily::Image),
-        "mp4" | "webm" | "mov" | "m4v" => Some(MediaFamily::Video),
-        "ogg" | "mp3" | "wav" | "flac" | "m4a" | "opus" => Some(MediaFamily::Audio),
+fn add_to_group(
+    groups: &mut BTreeMap<(String, MediaKind), Group>,
+    stem: String,
+    path: PathBuf,
+    kind: MediaKind,
+    side: Side,
+) {
+    let group = groups.entry((stem.to_lowercase(), kind)).or_default();
+    match side {
+        Side::Before => group.before.push(path),
+        Side::After => group.after.push(path),
+    }
+    group.stem = stem;
+}
+
+fn side_of_dir(name: &str) -> Option<Side> {
+    match name.to_ascii_lowercase().as_str() {
+        "before" => Some(Side::Before),
+        "after" => Some(Side::After),
+        _ => None,
+    }
+}
+
+fn stem_of(path: &Path) -> String {
+    path.file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map_or_else(String::new, |e| e.to_string_lossy().to_ascii_lowercase())
+}
+
+/// UTF-8 without zero bytes, and small enough to compare on a page.
+fn is_text(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.len() <= MAX_TEXT)
+        && fs::read(path).is_ok_and(|bytes| !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok())
+}
+
+fn with_extension_of(stem: &str, path: &Path) -> String {
+    match path.extension() {
+        Some(extension) => format!("{stem}.{}", extension.to_string_lossy()),
+        None => stem.to_string(),
+    }
+}
+
+fn default_title(path: &Path, pair: bool) -> String {
+    let mut stem = stem_of(path);
+    if pair && let Some((base, _)) = parse_pair_stem(&stem) {
+        stem = base;
+    }
+    match classify_media(path) {
+        Some(_) => humanize_name(&stem),
+        None => with_extension_of(&stem, path),
+    }
+}
+
+fn classify_media(path: &Path) -> Option<MediaKind> {
+    match extension(path).as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "svg" => Some(MediaKind::Image),
+        "mp4" | "webm" | "mov" | "m4v" => Some(MediaKind::Video),
+        "ogg" | "mp3" | "wav" | "flac" | "m4a" | "opus" => Some(MediaKind::Audio),
         _ => None,
     }
 }
@@ -932,69 +774,6 @@ fn parse_pair_stem(stem: &str) -> Option<(String, Side)> {
     None
 }
 
-fn load_root_summary(root_canon: &Path) -> Option<String> {
-    for name in ["overview.md", "notes.md", "README.md", "readme.md"] {
-        let p = root_canon.join(name);
-        if p.is_file()
-            && let Ok(text) = fs::read_to_string(&p)
-        {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
-fn load_section_description(dir: &Path) -> Option<String> {
-    for name in ["notes.md", "README.md", "readme.md"] {
-        let p = dir.join(name);
-        if p.is_file()
-            && let Ok(text) = fs::read_to_string(&p)
-        {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
-fn find_sibling_note(media_canon: &Path, root_canon: &Path, is_root: bool) -> Option<String> {
-    let parent = media_canon.parent()?;
-    let stem = media_canon.file_stem()?.to_string_lossy();
-    find_note_by_stem(parent, &stem, is_root && parent == root_canon)
-}
-
-fn find_note_by_stem(dir: &Path, stem: &str, skip_overview_names: bool) -> Option<String> {
-    let leaf = Path::new(stem)
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| stem.to_string());
-    if skip_overview_names
-        && matches!(
-            leaf.to_ascii_lowercase().as_str(),
-            "readme" | "notes" | "overview"
-        )
-    {
-        return None;
-    }
-    for ext in ["md", "txt"] {
-        let candidate = dir.join(format!("{leaf}.{ext}"));
-        if candidate.is_file()
-            && let Ok(text) = fs::read_to_string(&candidate)
-        {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
 fn safe_resolve_under(root_canon: &Path, raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -1023,126 +802,6 @@ fn safe_resolve_under(root_canon: &Path, raw: &str) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-fn make_media_ref(
-    root_canon: &Path,
-    output_dir: &Path,
-    file_canon: &Path,
-    label: Option<String>,
-) -> MediaRef {
-    let rel_from_output = relative_path(output_dir, file_canon);
-    let rel_from_root = file_canon.strip_prefix(root_canon).unwrap_or(file_canon);
-    MediaRef {
-        src: encode_url_path(&rel_from_output),
-        path: display_rel_path(rel_from_root),
-        label,
-    }
-}
-
-pub fn resolve_output_dir(output_file: &Path) -> Result<PathBuf, String> {
-    let cwd = env::current_dir().map_err(|e| format!("Failed to read working directory: {e}"))?;
-    let abs = if output_file.is_absolute() {
-        output_file.to_path_buf()
-    } else {
-        cwd.join(output_file)
-    };
-    let parent = abs.parent().unwrap_or(&cwd);
-
-    // Canonicalize the deepest existing ancestor so symlinks match canonical media paths.
-    let mut existing = parent.to_path_buf();
-    let mut tail = Vec::new();
-    while !existing.exists() {
-        let Some(name) = existing.file_name() else {
-            break;
-        };
-        tail.push(name.to_os_string());
-        if !existing.pop() {
-            break;
-        }
-    }
-
-    let mut base = if existing.exists() {
-        fs::canonicalize(&existing)
-            .map_err(|e| format!("Failed to resolve output path {}: {e}", existing.display()))?
-    } else {
-        existing
-    };
-    for part in tail.into_iter().rev() {
-        base.push(part);
-    }
-    Ok(normalize_lexical(&base))
-}
-
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-pub fn relative_path(from_dir: &Path, to_file: &Path) -> PathBuf {
-    let from_comps: Vec<Component<'_>> = from_dir.components().collect();
-    let to_comps: Vec<Component<'_>> = to_file.components().collect();
-
-    let mut common = 0;
-    while common < from_comps.len()
-        && common < to_comps.len()
-        && from_comps[common] == to_comps[common]
-    {
-        common += 1;
-    }
-
-    if common == 0 && (from_dir.is_absolute() || to_file.is_absolute()) {
-        return to_file.to_path_buf();
-    }
-
-    let mut result = PathBuf::new();
-    for _ in common..from_comps.len() {
-        result.push("..");
-    }
-    for comp in &to_comps[common..] {
-        result.push(comp.as_os_str());
-    }
-    result
-}
-
-pub fn encode_url_path(rel_path: &Path) -> String {
-    let mut segments = Vec::new();
-    for comp in rel_path.components() {
-        match comp {
-            Component::ParentDir => segments.push("..".to_string()),
-            Component::CurDir => {}
-            Component::Normal(s) => {
-                let raw = s.to_string_lossy();
-                segments.push(percent_encode_segment(&raw));
-            }
-            Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
-    segments.join("/")
-}
-
-fn percent_encode_segment(segment: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(segment.len());
-    for &b in segment.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0x0F) as usize] as char);
-        }
-    }
-    out
-}
-
 fn display_rel_path(rel_path: &Path) -> String {
     rel_path
         .components()
@@ -1153,10 +812,6 @@ fn display_rel_path(rel_path: &Path) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
-}
-
-fn is_ignored_dir_name(name: &str) -> bool {
-    name.starts_with('.') || matches!(name, "target" | "node_modules" | "__pycache__")
 }
 
 fn humanize_rel_stem(stem: &str) -> String {
@@ -1192,12 +847,12 @@ fn humanize_name(raw: &str) -> String {
     }
 }
 
-fn slugify(raw: &str) -> String {
+pub fn slugify(raw: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
             prev_dash = false;
         } else if !prev_dash && !out.is_empty() {
             out.push('-');
@@ -1229,48 +884,19 @@ fn fnv1a_update(hash: &mut u64, bytes: &[u8]) {
     }
 }
 
-fn make_board_id(root_canon: &Path, title: &str, sections: &[Section]) -> Result<String, String> {
-    let mut media_paths = BTreeSet::new();
-    for section in sections {
-        for item in &section.items {
-            for media in [&item.before, &item.after, &item.media].into_iter().flatten() {
-                media_paths.insert(media.path.as_str());
-            }
-        }
-    }
+const FNV_START: u64 = 0xcbf29ce484222325;
 
-    let mut hash: u64 = 0xcbf29ce484222325;
-    fnv1a_update(&mut hash, root_canon.to_string_lossy().as_bytes());
-    fnv1a_update(&mut hash, b"\0");
-    fnv1a_update(&mut hash, title.as_bytes());
-    fnv1a_update(&mut hash, b"\0");
-
+pub fn hash_file(path: &Path) -> Result<String, String> {
+    let failed = |e| format!("Failed to read {}: {e}", path.display());
+    let mut file = fs::File::open(path).map_err(failed)?;
+    let mut hash = FNV_START;
     let mut buf = [0u8; 64 * 1024];
-    for rel_path in media_paths {
-        fnv1a_update(&mut hash, rel_path.as_bytes());
-        fnv1a_update(&mut hash, b"\0");
-
-        let full_path = root_canon.join(rel_path);
-        let mut file = fs::File::open(&full_path)
-            .map_err(|e| format!("Failed to hash {}: {e}", full_path.display()))?;
-        let mut total_len: u64 = 0;
-        loop {
-            let n = file
-                .read(&mut buf)
-                .map_err(|e| format!("Failed to read {}: {e}", full_path.display()))?;
-            if n == 0 {
-                break;
-            }
-            total_len += n as u64;
-            fnv1a_update(&mut hash, &buf[..n]);
+    loop {
+        match file.read(&mut buf).map_err(failed)? {
+            0 => return Ok(format!("{hash:016x}")),
+            n => fnv1a_update(&mut hash, &buf[..n]),
         }
-        fnv1a_update(&mut hash, &total_len.to_le_bytes());
-        fnv1a_update(&mut hash, b"\0");
     }
-
-    let slug = slugify(title);
-    let prefix = if slug.is_empty() { "board" } else { &slug };
-    Ok(format!("{prefix}-{:012x}", hash >> 16))
 }
 
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -1320,39 +946,10 @@ fn strip_leading_zeros(digits: &[u8]) -> &[u8] {
     &digits[k..]
 }
 
-fn format_utc_now() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format_utc_timestamp(secs)
-}
-
-fn format_utc_timestamp(secs: u64) -> String {
-    // Howard Hinnant's civil-from-days algorithm keeps timestamp formatting dependency-free.
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3_600;
-    let minute = (rem % 3_600) / 60;
-    let second = rem % 60;
-
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -1360,23 +957,39 @@ mod tests {
     struct TempDir(PathBuf);
 
     impl TempDir {
-        fn new(label: &str) -> Self {
+        fn new() -> Self {
             let n = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-            let dir = env::temp_dir().join(format!(
-                "reviewboard-test-{label}-{}-{n}",
-                std::process::id()
-            ));
+            let dir = env::temp_dir().join(format!("reviewboard-scan-{}-{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
 
-        fn write(&self, rel: &str, bytes: &[u8]) {
-            let p = self.0.join(rel);
-            if let Some(parent) = p.parent() {
-                fs::create_dir_all(parent).unwrap();
+        /// Creates files whose content is their own path, so no two are the same.
+        fn with(files: &[&str]) -> Self {
+            let tmp = Self::new();
+            for file in files {
+                tmp.write(file, file);
             }
-            fs::write(p, bytes).unwrap();
+            tmp
+        }
+
+        fn write(&self, rel: &str, text: &str) {
+            let path = self.0.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn try_load(&self, manifest: Option<&str>) -> Result<Loaded, String> {
+            load_board(&LoadOptions {
+                input_dir: self.0.clone(),
+                manifest_path: manifest.map(|name| self.0.join(name)),
+                title_override: None,
+            })
+        }
+
+        fn load(&self) -> Loaded {
+            self.try_load(None).unwrap()
         }
     }
 
@@ -1386,239 +999,307 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scans_before_after_folders_notes_and_subsections() {
-        let tmp = TempDir::new("folders");
-        tmp.write("notes.md", b"Opening pass captures.");
-        tmp.write("Before/valley.png", b"png-a");
-        tmp.write("After/valley.png", b"png-b");
-        tmp.write("valley.md", b"Wider clear sightline.");
-        tmp.write("After/camp.png", b"png-camp");
-        tmp.write("Voices/line_2.ogg", b"ogg-2");
-        tmp.write("Voices/line_10.ogg", b"ogg-10");
-        tmp.write("Crash site/Before/edge #1.png", b"png-e1");
-        tmp.write("Crash site/After/edge #1.png", b"png-e2");
-
-        let board = load_board(&LoadOptions {
-            input_dir: tmp.0.clone(),
-            output_file: tmp.0.join("reviewboard.html"),
-            manifest_path: None,
-            title_override: Some("Opening Pass".to_string()),
-        })
-        .unwrap();
-
-        assert_eq!(board.title, "Opening Pass");
-        assert_eq!(board.summary.as_deref(), Some("Opening pass captures."));
-        assert_eq!(board.sections.len(), 3);
-        assert_eq!(board.sections[0].title.as_deref(), Some("Main"));
-        assert_eq!(board.sections[0].items.len(), 2);
-
-        let camp = &board.sections[0].items[0];
-        assert_eq!(camp.kind, ItemKind::Image);
-        assert_eq!(camp.media.as_ref().unwrap().path, "After/camp.png");
-
-        let valley = &board.sections[0].items[1];
-        assert_eq!(valley.kind, ItemKind::ImagePair);
-        assert_eq!(valley.before.as_ref().unwrap().src, "Before/valley.png");
-        assert_eq!(valley.after.as_ref().unwrap().src, "After/valley.png");
-        assert_eq!(valley.note.as_deref(), Some("Wider clear sightline."));
-
-        let crash = &board.sections[1];
-        assert_eq!(crash.title.as_deref(), Some("Crash site"));
-        assert_eq!(crash.items[0].kind, ItemKind::ImagePair);
-        assert_eq!(
-            crash.items[0].before.as_ref().unwrap().src,
-            "Crash%20site/Before/edge%20%231.png"
-        );
-        assert_eq!(
-            crash.items[0].before.as_ref().unwrap().path,
-            "Crash site/Before/edge #1.png"
-        );
-
-        let voices = &board.sections[2];
-        assert_eq!(voices.title.as_deref(), Some("Voices"));
-        assert_eq!(voices.items[0].title, "Line 2");
-        assert_eq!(voices.items[1].title, "Line 10");
-        assert_eq!(voices.items[0].kind, ItemKind::Audio);
+    /// One line per item: section, title, shape, then each path with its label.
+    fn outline(loaded: &Loaded) -> Vec<String> {
+        let mut out = Vec::new();
+        for section in &loaded.board.sections {
+            for item in &section.items {
+                let files: Vec<_> = item
+                    .files
+                    .iter()
+                    .map(|f| format!("{}={}", f.label.as_deref().unwrap_or("-"), f.path))
+                    .collect();
+                out.push(format!(
+                    "{}: {} {:?} {}",
+                    section.title.as_deref().unwrap_or("-"),
+                    item.title,
+                    item.shape,
+                    files.join(" ")
+                ));
+            }
+        }
+        out
     }
 
     #[test]
-    fn scans_inline_suffix_and_prefix_pairs() {
-        let tmp = TempDir::new("inline-pairs");
-        tmp.write("hud-before.png", b"a");
-        tmp.write("hud-after.png", b"b");
-        tmp.write("hud.txt", b"Updated health bar.");
-        tmp.write("before_rover.mp4", b"v1");
-        tmp.write("after_rover.mp4", b"v2");
-
-        let board = load_board(&LoadOptions {
-            input_dir: tmp.0.clone(),
-            output_file: tmp.0.join("out/board.html"),
-            manifest_path: None,
-            title_override: None,
-        })
-        .unwrap();
-
-        assert_eq!(board.sections.len(), 1);
-        assert_eq!(board.sections[0].title, None);
-        assert_eq!(board.sections[0].items.len(), 2);
-
-        let hud = &board.sections[0].items[0];
-        assert_eq!(hud.kind, ItemKind::ImagePair);
-        assert_eq!(hud.before.as_ref().unwrap().src, "../hud-before.png");
-        assert_eq!(hud.before.as_ref().unwrap().path, "hud-before.png");
-        assert_eq!(hud.note.as_deref(), Some("Updated health bar."));
-
-        let rover = &board.sections[0].items[1];
-        assert_eq!(rover.kind, ItemKind::VideoPair);
-        assert_eq!(rover.after.as_ref().unwrap().src, "../after_rover.mp4");
+    fn scans_folders_sections_and_notes() {
+        let tmp = TempDir::with(&[
+            "Before/valley.png",
+            "After/valley.png",
+            "After/camp.png",
+            "Voices/line_2.ogg",
+            "Voices/line_10.ogg",
+            "Crash site/Before/edge #1.png",
+            "Crash site/After/edge #1.png",
+        ]);
+        tmp.write("notes.md", "Opening pass.");
+        tmp.write("valley.md", "Wider sightline.");
+        tmp.write("Voices/notes.md", "New takes.");
+        let loaded = tmp.load();
+        assert_eq!(
+            outline(&loaded),
+            [
+                "Main: camp Single After=After/camp.png",
+                "Main: valley Pair Before=Before/valley.png After=After/valley.png",
+                "Crash site: edge #1 Pair Before=Crash site/Before/edge #1.png After=Crash site/After/edge #1.png",
+                "Voices: line 2 Single -=Voices/line_2.ogg",
+                "Voices: line 10 Single -=Voices/line_10.ogg",
+            ]
+            .map(|line| {
+                // Titles start with a capital.
+                let (section, rest) = line.split_once(": ").unwrap();
+                format!("{section}: {}{}", rest[..1].to_uppercase(), &rest[1..])
+            })
+        );
+        assert_eq!(loaded.board.summary.as_deref(), Some("Opening pass."));
+        assert_eq!(loaded.board.sections[0].items[1].note.as_deref(), Some("Wider sightline."));
+        assert_eq!(loaded.board.sections[2].description.as_deref(), Some("New takes."));
+        assert_eq!(loaded.warnings, Vec::<String>::new());
     }
 
     #[test]
-    fn manifest_overrides_and_include_unlisted() {
-        let tmp = TempDir::new("manifest");
-        tmp.write("a.png", b"a");
-        tmp.write("b.png", b"b");
-        tmp.write("extra.mp4", b"v");
+    fn pairs_by_file_name_for_every_kind() {
+        let tmp = TempDir::with(&[
+            "hud-before.png",
+            "hud-after.png",
+            "before_rover.mp4",
+            "after_rover.mp4",
+            "voice.before.ogg",
+            "voice.after.ogg",
+            "lonely-before.png",
+        ]);
+        tmp.write("hud.txt", "Updated bar.");
+        let loaded = tmp.load();
+        assert_eq!(
+            outline(&loaded),
+            [
+                "-: Hud Pair Before=hud-before.png After=hud-after.png",
+                "-: Lonely before Single -=lonely-before.png",
+                "-: Rover Pair Before=before_rover.mp4 After=after_rover.mp4",
+                "-: Voice Pair Before=voice.before.ogg After=voice.after.ogg",
+            ]
+        );
+        assert_eq!(loaded.board.sections[0].items[0].note.as_deref(), Some("Updated bar."));
+    }
+
+    #[test]
+    fn keeps_every_file_that_shares_a_name() {
+        let tmp = TempDir::with(&[
+            "Before/shot.png",
+            "After/shot.png",
+            "Before/shot.mp4",
+            "After/shot.mp4",
+            "After/shot.jpg",
+        ]);
+        let loaded = tmp.load();
+        assert_eq!(
+            outline(&loaded),
+            [
+                "-: Shot Pair Before=Before/shot.png After=After/shot.png",
+                "-: Shot Single After=After/shot.jpg",
+                "-: Shot Pair Before=Before/shot.mp4 After=After/shot.mp4",
+            ]
+        );
+        assert_eq!(loaded.warnings.len(), 1);
+        assert!(loaded.warnings[0].contains("After/shot.jpg"));
+    }
+
+    #[test]
+    fn pairs_deep_folders_and_matches_notes_by_subfolder() {
+        let tmp = TempDir::with(&[
+            "UI/Menu/Before/x.png",
+            "UI/Menu/After/x.png",
+            "Before/day/shot.png",
+            "After/day/shot.png",
+            "Before/night/shot.png",
+            "After/night/shot.png",
+        ]);
+        tmp.write("day/shot.md", "Only for day.");
+        let loaded = tmp.load();
+        assert_eq!(
+            outline(&loaded),
+            [
+                "Main: Day / Shot Pair Before=Before/day/shot.png After=After/day/shot.png",
+                "Main: Night / Shot Pair Before=Before/night/shot.png After=After/night/shot.png",
+                "UI: Menu / X Pair Before=UI/Menu/Before/x.png After=UI/Menu/After/x.png",
+            ]
+        );
+        let notes: Vec<_> = loaded.board.sections[0].items.iter().map(|i| i.note.as_deref()).collect();
+        assert_eq!(notes, [Some("Only for day."), None]);
+    }
+
+    #[test]
+    fn warns_about_what_it_leaves_out() {
+        let tmp = TempDir::with(&["Before/a.png", "After/a.png", "After/b.mkv", "target/c.png"]);
+        tmp.write("After/a.png", "Before/a.png");
+        tmp.write("typo.md", "Lost");
+        tmp.write("README.md", "About the project");
+        let loaded = tmp.load();
+        assert_eq!(
+            loaded.warnings,
+            [
+                "Skipped folder: target",
+                "Skipped unsupported media format: After/b.mkv",
+                "Before and after are the same file content, so check the new capture: After/a.png",
+                "Note not used, no item matches its name: typo.md",
+            ]
+        );
+        assert_eq!(loaded.board.summary, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn survives_link_loops_and_names_outside_links() {
+        let tmp = TempDir::with(&["Before/sub/x.png"]);
+        let outside = TempDir::with(&["y.png"]);
+        std::os::unix::fs::symlink(tmp.0.join("Before"), tmp.0.join("Before/sub/back")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("y.png"), tmp.0.join("Before/y.png")).unwrap();
+        let loaded = tmp.load();
+        assert_eq!(outline(&loaded), ["-: Sub / X Single Before=Before/sub/x.png"]);
+        assert_eq!(
+            loaded.warnings,
+            ["Skipped a link that leads outside the input folder: Before/y.png"]
+        );
+    }
+
+    #[test]
+    fn manifest_sets_items_options_and_defaults() {
+        let tmp = TempDir::with(&["a.png", "hud-before.png", "hud-after.png", "extra.mp4", "logos/red.png"]);
+        tmp.write("hud.md", "Shared note.");
+        tmp.write("a.md", "Replaced by the manifest.");
+        tmp.write("notes.md", "Not wanted.");
         tmp.write(
             "reviewboard.toml",
-            br#"
-title = "HUD Audit"
-summary = "Check alignment."
+            r#"
+title = "HUD audit"
+summary = ""
 include_unlisted = true
 
 [[sections]]
+id = "old-manifests-set-this"
 title = "Main HUD"
-description = "1440p captures"
 
 [[sections.items]]
-title = "Oxygen gauge"
-before = "a.png"
-after = "b.png"
-before_label = "Old"
+before = "hud-before.png"
+after = "hud-after.png"
 after_label = "New"
-note = "Raised contrast."
 meta = { resolution = "1440p" }
+
+[[sections.items]]
+media = "a.png"
+note = "Own note."
+
+[[sections.items]]
+id = "logo"
+title = "Logo"
+options = ["a.png", "logos/red.png"]
+option_labels = ["Plain", ""]
+label = "no effect"
 "#,
         );
-
-        let board = load_board(&LoadOptions {
-            input_dir: tmp.0.clone(),
-            output_file: tmp.0.join("review.html"),
-            manifest_path: None,
-            title_override: None,
-        })
-        .unwrap();
-
-        assert_eq!(board.title, "HUD Audit");
-        assert_eq!(board.sections.len(), 2);
-        let item = &board.sections[0].items[0];
-        assert_eq!(item.title, "Oxygen gauge");
-        assert_eq!(item.before.as_ref().unwrap().label.as_deref(), Some("Old"));
-        assert_eq!(item.after.as_ref().unwrap().label.as_deref(), Some("New"));
+        let loaded = tmp.load();
+        assert_eq!(loaded.board.title, "HUD audit");
+        assert_eq!(loaded.board.summary, None);
         assert_eq!(
-            item.meta.get("resolution").map(String::as_str),
-            Some("1440p")
+            outline(&loaded),
+            [
+                "Main HUD: Hud Pair Before=hud-before.png New=hud-after.png",
+                "Main HUD: A Single -=a.png",
+                "Main HUD: Logo Choice Plain=a.png Red=logos/red.png",
+                "Additional items: Extra Single -=extra.mp4",
+            ]
         );
-        assert_eq!(board.sections[1].items.len(), 1);
-        assert_eq!(board.sections[1].items[0].kind, ItemKind::Video);
+        let hud = &loaded.board.sections[0].items[0];
+        assert_eq!(hud.note.as_deref(), Some("Shared note."));
+        assert_eq!(hud.meta["resolution"], "1440p");
+        assert_eq!(loaded.warnings, ["`label` has no effect on this type of item: Logo"]);
     }
 
     #[test]
-    fn rejects_path_traversal_and_mismatched_pairs() {
-        let tmp = TempDir::new("security");
-        let outside = tmp.0.parent().unwrap().join(format!(
-            "reviewboard-outside-{}.png",
-            std::process::id()
-        ));
-        fs::write(&outside, b"secret").unwrap();
-        let outside_name = outside.file_name().unwrap().to_string_lossy().into_owned();
+    fn manifest_mistakes_say_what_is_wrong() {
+        let tmp = TempDir::with(&["a.png", "b.mp4"]);
+        let outside = TempDir::with(&["secret.png"]);
+        let escape = format!("../{}/secret.png", outside.0.file_name().unwrap().to_string_lossy());
+        for (manifest, expected) in [
+            (format!("[[items]]\nmedia = \"{escape}\"\n"), "escapes input directory"),
+            ("[[items]]\nbefore = \"a.png\"\nafter = \"b.mp4\"\n".into(), "Mismatched media types"),
+            ("[[items]]\ntitle = \"X\"\nbefore = \"a.png\"\n".into(), "\"X\" must set exactly one of"),
+            ("[[items]]\noptions = [\"a.png\"]\n".into(), "at least two files"),
+            (
+                "[[items]]\noptions = [\"a.png\", \"a.png\"]\noption_labels = [\"A\"]\n".into(),
+                "1 labels for 2 options",
+            ),
+            ("[[sections]]\ntitle = \"HUD\"\n[[items]]\nmedia = \"a.png\"\n".into(), "\"HUD\" has no items"),
+        ] {
+            tmp.write("m.toml", &manifest);
+            let error = tmp.try_load(Some("m.toml")).unwrap_err();
+            assert!(error.contains(expected), "expected {expected:?} in {error:?}");
+        }
+    }
 
-        tmp.write("a.png", b"a");
-        tmp.write("b.mp4", b"b");
+    #[test]
+    fn json_manifests_work_too() {
+        let tmp = TempDir::with(&["a.png"]);
+        tmp.write("reviewboard.json", r#"{"title": "From JSON", "items": [{"media": "a.png", "label": "Draft"}]}"#);
+        let loaded = tmp.load();
+        assert_eq!(loaded.board.title, "From JSON");
+        assert_eq!(outline(&loaded), ["-: A Single Draft=a.png"]);
+    }
+
+    #[test]
+    fn text_files_become_items_and_notes_stay_notes() {
+        let tmp = TempDir::with(&[
+            "Before/src/main.rs",
+            "After/src/main.rs",
+            "After/new.json",
+            "Before/shot.png",
+            "After/shot.png",
+            "After/shot.md",
+            "intro-before.md",
+            "intro-after.md",
+            "half-before.md",
+            "hud-before.png",
+            "hud-after.png",
+        ]);
+        tmp.write("main.rs", "loose code is not an item");
+        fs::write(tmp.0.join("After/data.bin"), [0, 159, 146]).unwrap();
+        let loaded = tmp.load();
+        assert_eq!(
+            outline(&loaded),
+            [
+                "-: new.json Single After=After/new.json",
+                "-: Shot Pair Before=Before/shot.png After=After/shot.png",
+                "-: Src / main.rs Pair Before=Before/src/main.rs After=After/src/main.rs",
+                "-: Hud Pair Before=hud-before.png After=hud-after.png",
+                "-: intro.md Pair Before=intro-before.md After=intro-after.md",
+            ]
+        );
+        let items = &loaded.board.sections[0].items;
+        assert_eq!(items[1].note.as_deref(), Some("After/shot.md"));
+        assert!(items[2].kind == MediaKind::Text && items[2].files[0].src.ends_with(".txt"));
+        assert_eq!(
+            loaded.warnings,
+            [
+                "Skipped a file that isn't an image, video, sound or text up to 2 MB: After/data.bin",
+                "Note not used, no item matches its name: half-before.md",
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_takes_any_text_file() {
+        let tmp = TempDir::with(&["draft-before.txt", "draft-after.txt", "a/tone.txt", "b/tone.txt", "LICENSE"]);
         tmp.write(
-            "escape.toml",
-            format!("[[items]]\nmedia = \"../{outside_name}\"\n").as_bytes(),
+            "m.toml",
+            "[[items]]\nbefore = \"draft-before.txt\"\nafter = \"draft-after.txt\"\n[[items]]\ntitle = \"Tone\"\noptions = [\"a/tone.txt\", \"b/tone.txt\"]\n[[items]]\nmedia = \"LICENSE\"\n",
         );
-
-        let err = load_board(&LoadOptions {
-            input_dir: tmp.0.clone(),
-            output_file: tmp.0.join("review.html"),
-            manifest_path: Some(tmp.0.join("escape.toml")),
-            title_override: None,
-        })
-        .unwrap_err();
-        assert!(err.contains("escapes input directory"), "unexpected error: {err}");
-
-        let _ = fs::remove_file(&outside);
-
-        tmp.write(
-            "mismatch.toml",
-            b"[[items]]\nbefore = \"a.png\"\nafter = \"b.mp4\"\n",
+        assert_eq!(
+            outline(&tmp.try_load(Some("m.toml")).unwrap()),
+            [
+                "-: draft.txt Pair Before=draft-before.txt After=draft-after.txt",
+                "-: Tone Choice tone.txt=a/tone.txt tone.txt=b/tone.txt",
+                "-: LICENSE Single -=LICENSE",
+            ]
         );
-        let err = load_board(&LoadOptions {
-            input_dir: tmp.0.clone(),
-            output_file: tmp.0.join("review.html"),
-            manifest_path: Some(tmp.0.join("mismatch.toml")),
-            title_override: None,
-        })
-        .unwrap_err();
-        assert!(err.contains("Mismatched media types"), "unexpected error: {err}");
-    }
-
-    #[test]
-    fn metadata_only_manifest_still_scans_folder() {
-        let tmp = TempDir::new("meta-only");
-        tmp.write("reviewboard.toml", b"title = \"Custom Title\"\nsummary = \"Short intro\"\n");
-        tmp.write("Before/a.png", b"1");
-        tmp.write("After/a.png", b"2");
-
-        let board = load_board(&LoadOptions {
-            input_dir: tmp.0.clone(),
-            output_file: tmp.0.join("reviewboard.html"),
-            manifest_path: None,
-            title_override: None,
-        })
-        .unwrap();
-
-        assert_eq!(board.title, "Custom Title");
-        assert_eq!(board.summary.as_deref(), Some("Short intro"));
-        assert_eq!(board.sections.len(), 1);
-        assert_eq!(board.sections[0].items.len(), 1);
-        assert_eq!(board.sections[0].items[0].kind, ItemKind::ImagePair);
-    }
-
-    #[test]
-    fn board_id_changes_when_asset_bytes_change_but_not_on_note_edits() {
-        let tmp = TempDir::new("board-id-hash");
-        tmp.write("Before/shot.png", b"before-v1");
-        tmp.write("After/shot.png", b"after-v1");
-        tmp.write("shot.md", b"First note");
-
-        let load = || {
-            load_board(&LoadOptions {
-                input_dir: tmp.0.clone(),
-                output_file: tmp.0.join("reviewboard.html"),
-                manifest_path: None,
-                title_override: None,
-            })
-            .unwrap()
-            .id
-        };
-
-        let id_initial = load();
-        assert_eq!(load(), id_initial);
-
-        tmp.write("shot.md", b"Edited note only");
-        assert_eq!(load(), id_initial);
-
-        tmp.write("After/shot.png", b"after-v2");
-        assert_ne!(load(), id_initial);
-    }
-
-    #[test]
-    fn formats_known_utc_timestamps() {
-        assert_eq!(format_utc_timestamp(0), "1970-01-01T00:00:00Z");
-        assert_eq!(format_utc_timestamp(1_798_156_800), "2026-12-25T00:00:00Z");
     }
 }
