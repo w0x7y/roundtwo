@@ -1,0 +1,23 @@
+title = "Sample visual pass"
+summary = "Explicit manifest example covering paired images, synced video and audio."
+include_unlisted = true
+
+[[sections]]
+title = "Still captures"
+description = "Matched camera framing before and after lighting tweaks."
+
+[[sections.items]]
+title = "Valley overlook"
+before = "Before/valley.png"
+after = "After/valley.png"
+before_label = "Baseline"
+after_label = "Pass 2"
+note = "Check the lower ridge contrast and cyan rim lift."
+meta = { camera = "cam_valley_01", resolution = "640x360" }
+
+[[sections.items]]
+title = "HUD gauges"
+before = "Before/hud.png"
+after = "After/hud.png"
+note = "Check oxygen and stamina bar legibility."
+meta = { layer = "hud" }
