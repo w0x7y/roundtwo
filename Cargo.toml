@@ -1,6 +1,6 @@
 [package]
 name = "roundtwo"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Review images, videos, sounds and text from any project on one local dashboard"

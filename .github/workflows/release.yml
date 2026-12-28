@@ -39,6 +39,8 @@ jobs:
           name="roundtwo-$TARGET"
           mkdir "$name"
           cp "target/$TARGET/release/roundtwo" LICENSE README.md "$name/"
+          python3 licenses/bundle.py "$TARGET" > "$name/THIRD-PARTY-LICENSES.txt"
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$name/RUST-LICENSES.html"
           tar -czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -58,4 +58,4 @@ Each board keeps its last five rounds. Older rounds and boards you delete go to 
 
 Run the tests with `cargo test`. The page's own tests also need Node.js, and are skipped without it.
 
-Roundtwo is available under the [MIT license](LICENSE). The dashboard includes the [Gabarito](https://github.com/naipefoundry/gabarito) font, which uses the SIL Open Font License 1.1.
+Roundtwo is available under the [MIT license](LICENSE). The dashboard includes the [Gabarito](https://github.com/naipefoundry/gabarito) font, which uses the [SIL Open Font License 1.1](licenses/gabarito.txt). Each download has the license texts of the libraries inside it, in `THIRD-PARTY-LICENSES.txt` and `RUST-LICENSES.html`.
