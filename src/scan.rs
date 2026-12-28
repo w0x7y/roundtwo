@@ -96,7 +96,7 @@ pub fn load_board(opts: &LoadOptions) -> Result<Loaded, String> {
             let name = builder.root.file_name()?;
             Some(humanize_name(&name.to_string_lossy()))
         })
-        .unwrap_or_else(|| "Review Board".to_string());
+        .unwrap_or_else(|| "Board".to_string());
 
     let summary_files = ["overview.md", "notes.md"].map(|name| builder.root.join(name));
     let summary = if manifest.summary.is_some() {
@@ -179,8 +179,8 @@ fn load_manifest(
         }
         p.to_path_buf()
     } else {
-        let toml_path = root_canon.join("reviewboard.toml");
-        let json_path = root_canon.join("reviewboard.json");
+        let toml_path = root_canon.join("roundtwo.toml");
+        let json_path = root_canon.join("roundtwo.json");
         if toml_path.is_file() {
             toml_path
         } else if json_path.is_file() {
@@ -959,7 +959,7 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let n = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
-            let dir = env::temp_dir().join(format!("reviewboard-scan-{}-{n}", std::process::id()));
+            let dir = env::temp_dir().join(format!("roundtwo-scan-{}-{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -1169,7 +1169,7 @@ mod tests {
         tmp.write("a.md", "Replaced by the manifest.");
         tmp.write("notes.md", "Not wanted.");
         tmp.write(
-            "reviewboard.toml",
+            "roundtwo.toml",
             r#"
 title = "HUD audit"
 summary = ""
@@ -1240,7 +1240,7 @@ label = "no effect"
     #[test]
     fn json_manifests_work_too() {
         let tmp = TempDir::with(&["a.png"]);
-        tmp.write("reviewboard.json", r#"{"title": "From JSON", "items": [{"media": "a.png", "label": "Draft"}]}"#);
+        tmp.write("roundtwo.json", r#"{"title": "From JSON", "items": [{"media": "a.png", "label": "Draft"}]}"#);
         let loaded = tmp.load();
         assert_eq!(loaded.board.title, "From JSON");
         assert_eq!(outline(&loaded), ["-: A Single Draft=a.png"]);

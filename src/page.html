@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Review board</title>
+<title>Roundtwo</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23ffc93c'/%3E%3Cpath d='M6 12.5l4 4L18 8' fill='none' stroke='%230b2832' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 /* Gabarito, Latin subset. Copyright 2023 The Gabarito Project Authors
@@ -743,13 +743,13 @@ const nextOpen = () => items.find(item => !statusOf(item));
 /* How you like to look at things. Stays in this browser and applies to every board. */
 const prefs = { mode: "slider", volume: 1, text: null };
 try {
-  const saved = JSON.parse(localStorage.getItem("reviewboard:view"));
+  const saved = JSON.parse(localStorage.getItem("roundtwo:view"));
   if (["slider", "side", "flip", "diff"].includes(saved?.mode)) prefs.mode = saved.mode;
   if (["side", "column"].includes(saved?.text)) prefs.text = saved.text;
   if (saved?.volume >= 0 && saved.volume <= 1) prefs.volume = saved.volume;
 } catch {}
 function keepPrefs() {
-  try { localStorage.setItem("reviewboard:view", JSON.stringify(prefs)); } catch {}
+  try { localStorage.setItem("roundtwo:view", JSON.stringify(prefs)); } catch {}
 }
 
 /* Server */
@@ -930,8 +930,8 @@ function buildDashboard(problem) {
     page.replaceChildren(el("div", { className: "opening plain" }, el("div", {},
       el("h1", { tabIndex: -1 }, problem ? "The dashboard isn't running" : "No boards yet"),
       el("p", { className: "count" }, ...(problem
-        ? ["Start it with ", el("code", {}, "reviewboard serve"), ", then reload this page."]
-        : ["Run ", el("code", {}, "reviewboard <folder>"), " in any project and its board shows up here."])))));
+        ? ["Start it with ", el("code", {}, "roundtwo serve"), ", then reload this page."]
+        : ["Run ", el("code", {}, "roundtwo <folder>"), " in any project and its board shows up here."])))));
     return;
   }
   const cards = boards.map(entry => {
@@ -1926,7 +1926,7 @@ async function route() {
       if (turn !== routes) return;
       if (!saveFailed) open = null; // Answers that couldn't be saved stay in memory.
       showPage("dashboard");
-      document.title = "Review board";
+      document.title = "Roundtwo";
       buildDashboard();
       return;
     }

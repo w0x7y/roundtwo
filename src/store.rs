@@ -1,4 +1,4 @@
-//! The review board folder: `<label>/<board>/rounds/<n>/` holds what one run found plus the answers
+//! The board folder: `<label>/<board>/rounds/<n>/` holds what one run found plus the answers
 //! to it, and `<label>/<board>/files/` holds the media that the rounds share, named by content hash.
 
 use crate::model::{Board, MediaRef};
@@ -45,10 +45,10 @@ fn text<E: std::fmt::Display>(what: &str, path: &Path) -> impl Fn(E) -> String {
 
 impl Store {
     pub fn open() -> Result<Self, String> {
-        let root = env::var_os("REVIEWBOARD_HOME")
+        let root = env::var_os("ROUNDTWO_HOME")
             .map(PathBuf::from)
-            .or_else(|| Some(env::home_dir()?.join("reviewboard")))
-            .ok_or("Can't find your home folder. Set REVIEWBOARD_HOME to choose where boards go")?;
+            .or_else(|| Some(env::home_dir()?.join("roundtwo")))
+            .ok_or("Can't find your home folder. Set ROUNDTWO_HOME to choose where boards go")?;
         fs::create_dir_all(&root).map_err(text("create", &root))?;
         Ok(Self { root })
     }
@@ -193,7 +193,7 @@ impl Store {
 
     pub fn delete(&self, label: &str, board: &str) -> Result<(), String> {
         let dir = self.board_dir(label, board).ok_or("That board no longer exists")?;
-        trash::delete(&dir).map_err(text("move to the trash", &dir))
+        move_to_trash(&dir).map_err(text("move to the trash", &dir))
     }
 
     /// The stored file, or its compressed version.
@@ -231,6 +231,18 @@ impl Store {
         let dir = self.root.join(plain(label)?).join(plain(board)?);
         dir.join("rounds").is_dir().then_some(dir)
     }
+}
+
+fn move_to_trash(dir: &Path) -> Result<(), trash::Error> {
+    #[allow(unused_mut)]
+    let mut context = trash::TrashContext::default();
+    // The default asks Finder, which needs the user's permission and fails without a desktop session.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        context.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    context.delete(dir)
 }
 
 /// Names come from the page address, so only the characters this tool writes itself get through.
@@ -336,7 +348,7 @@ fn drop_old_rounds(dir: &Path) -> Result<(), String> {
             }
             let _ = fs::remove_file(kept_marker(dir, &file.hash));
         }
-        trash::delete(&round_dir).map_err(text("move to the trash", &round_dir))?;
+        move_to_trash(&round_dir).map_err(text("move to the trash", &round_dir))?;
     }
     Ok(())
 }

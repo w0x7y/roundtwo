@@ -16,11 +16,11 @@ const PORT: u16 = 4747;
 
 const HELP: &str = "\
 Examples:
-  reviewboard serve --open                 Start the dashboard and open it
-  reviewboard captures                     Add the folder \"captures\" as a board
-  reviewboard captures -t \"New HUD\"        Name the board. Run it again to add a round
-  reviewboard captures -l game-two         Group the board under your own label
-  reviewboard captures -m picks.toml       Take titles, order and options from a manifest
+  roundtwo serve --open                    Start the dashboard and open it
+  roundtwo captures                        Add the folder \"captures\" as a board
+  roundtwo captures -t \"New HUD\"           Name the board. Run it again to add a round
+  roundtwo captures -l game-two            Group the board under your own label
+  roundtwo captures -m picks.toml          Take titles, order and options from a manifest
 
 What becomes an item:
   Before/a.png and After/a.png             A before-and-after pair. Works for any file type below
@@ -35,21 +35,21 @@ File types:
   Sounds   ogg mp3 wav flac m4a opus
   Text     any text file up to 2 MB, in a pair, in Before/ or After/, or named in a manifest
 
-Boards are kept in ~/reviewboard. Set REVIEWBOARD_HOME to use another folder.
-Run 'reviewboard serve --help' for the dashboard's own options.";
+Boards are kept in ~/roundtwo. Set ROUNDTWO_HOME to use another folder.
+Run 'roundtwo serve --help' for the dashboard's own options.";
 
 const SERVE_HELP: &str = "\
 Examples:
-  reviewboard serve                        Start on http://localhost:4747/
-  reviewboard serve --open                 Start and open it in your browser
-  reviewboard serve --port 5000            Use another port
+  roundtwo serve                           Start on http://localhost:4747/
+  roundtwo serve --open                    Start and open it in your browser
+  roundtwo serve --port 5000               Use another port
 
 Only this computer can open the dashboard. It also compresses the files of old rounds in the
 background. JPEGs, videos and WAV sounds need ffmpeg for that.";
 
 #[derive(Parser)]
 #[command(
-    name = "reviewboard",
+    name = "roundtwo",
     version,
     about = "Review images, videos, sounds and text from any project on one local dashboard",
     after_help = HELP,
@@ -90,7 +90,7 @@ struct Add {
     #[arg(short, long)]
     label: Option<String>,
 
-    /// Explicit manifest file (defaults to reviewboard.toml or reviewboard.json in <INPUT_DIR>)
+    /// Explicit manifest file (defaults to roundtwo.toml or roundtwo.json in <INPUT_DIR>)
     #[arg(short, long)]
     manifest: Option<PathBuf>,
 
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
     let result = match (cli.command, cli.add) {
         (Some(Commands::Serve { port, open }), _) => serve(port, open),
         (None, Some(args)) => add(args),
-        (None, None) => Err("Name a folder to add, or run `reviewboard serve`".to_string()),
+        (None, None) => Err("Name a folder to add, or run `roundtwo serve`".to_string()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -158,7 +158,7 @@ fn add(args: Add) -> Result<(), String> {
     println!("{url}");
     let running = TcpStream::connect(("127.0.0.1", PORT)).is_ok();
     if !running {
-        println!("The dashboard isn't running. Start it with: reviewboard serve");
+        println!("The dashboard isn't running. Start it with: roundtwo serve");
     } else if args.open {
         open_in_browser(&url)?;
     }

@@ -96,7 +96,8 @@ fn answer(store: &Store, port: u16, request: &mut Request) -> Reply {
     }
 
     let url = request.url().split('?').next().unwrap_or_default().to_string();
-    let parts = url[1..].split('/').map(decode).collect::<Option<Vec<_>>>().ok_or_else(missing)?;
+    let path = url.strip_prefix('/').ok_or_else(missing)?;
+    let parts = path.split('/').map(decode).collect::<Option<Vec<_>>>().ok_or_else(missing)?;
     let parts: Vec<_> = parts.iter().map(String::as_str).collect();
     let round = |n: &str| n.parse::<u32>().map_err(|_| missing());
     match (&method, parts.as_slice()) {

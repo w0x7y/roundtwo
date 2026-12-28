@@ -22,10 +22,10 @@ impl Sandbox {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_reviewboard"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_roundtwo"));
         command
             .current_dir(&self.0)
-            .env("REVIEWBOARD_HOME", self.0.join("home"))
+            .env("ROUNDTWO_HOME", self.0.join("home"))
             .env("XDG_DATA_HOME", self.0.join("data"));
         command
     }
@@ -199,7 +199,7 @@ fn dashboard_serves_saves_and_deletes() {
     let own = d.own();
     let round = "/api/boards/shots/shots/1";
 
-    assert!(d.send("GET", "/", &[], "").1.contains("<title>Review board</title>"));
+    assert!(d.send("GET", "/", &[], "").1.contains("<title>Roundtwo</title>"));
     assert!(d.send("GET", "/api/boards", &[], "").1.contains("\"label\":\"shots\""));
     let file = s.names("home/shots/shots/files").remove(0);
     let media = format!("/media/shots/shots/{file}");
@@ -218,6 +218,11 @@ fn dashboard_serves_saves_and_deletes() {
     assert_eq!(d.send("DELETE", "/api/boards/shots/shots", &["Origin: http://evil.example"], "").0, 403);
     for path in ["/media/shots/shots/..%2Frounds%2F1%2Fboard.json", "/media/shots/shots/.%2e", "/media/../label.json", "/media/shots/%2e%2e/label.json"] {
         assert_eq!(d.send("GET", path, &[], "").0, 404, "{path}");
+    }
+
+    // Each of these once stopped one of the eight workers.
+    for _ in 0..9 {
+        assert_eq!(d.send("GET", "?no-slash", &[], "").0, 404);
     }
 
     assert_eq!(d.send("DELETE", "/api/boards/shots/shots", &[&own], "").0, 204);
