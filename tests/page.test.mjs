@@ -155,3 +155,43 @@ test("comments on lines", () => {
   assert.match(text, /- Line 12 in `After\/a\.md`: shorter\n/);
   assert.match(text, /- Line 3: typo\n/);
 });
+
+test("the sound you hear is never nudged or cut to keep a pair together", () => {
+  const makePlayer = new Function("requestAnimationFrame", "cancelAnimationFrame", `${page.match(/function makePlayer[\s\S]*?\n}\n/)[0]}; return makePlayer;`);
+  // A clip that runs a little fast or slow, like two real ones started together.
+  class Clip {
+    time = 0; speed = 1; paused = true; muted = false; moves = 0;
+    constructor(more) { Object.assign(this, more); }
+    get currentTime() { return this.time; }
+    set currentTime(t) { this.time = t; if (!this.muted && t < this.duration) this.moves++; } // Stopping at the end cuts nothing.
+    get playbackRate() { return this.speed; }
+    set playbackRate(value) { if (value !== this.speed && !this.muted) this.moves++; this.speed = value; }
+    get ended() { return this.time >= this.duration; }
+    addEventListener() {}
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+    run(dt) { if (!this.paused) this.time = Math.min(this.duration, this.time + dt * this.speed * this.pace); if (this.ended) this.paused = true; }
+  }
+  for (const [first, second] of [[5, 5], [5, 3], [3, 5]]) {
+    for (const pace of [.9, 1.15]) {
+      let frame;
+      const before = new Clip({ duration: first, pace: 1, muted: true }), after = new Clip({ duration: second, pace });
+      const player = makePlayer(next => frame = next, () => frame = null)([before, after], () => {});
+      const run = seconds => { for (let i = 0; i < seconds * 60 && player.playing; i++) { before.run(1 / 60); after.run(1 / 60); frame(); } };
+      const name = `${first} and ${second} seconds, pace ${pace}`;
+      player.play();
+      run(2);
+      assert.equal(after.moves, 0, name);
+      assert.ok(Math.abs(before.time - after.time) < .1, `${name}: ${before.time} and ${after.time}`);
+      after.muted = true; before.muted = false; // A swap.
+      run(.1);
+      assert.equal(before.speed, 1, name);
+      before.muted = true; after.muted = false;
+      run(.1);
+      after.moves = 0;
+      run(9);
+      assert.equal(after.moves, 0, name);
+      assert.equal(player.playing, false, name);
+    }
+  }
+});

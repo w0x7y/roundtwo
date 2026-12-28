@@ -1114,12 +1114,14 @@ function buildFinish() {
   return heading;
 }
 
-/* One clock for one or two media elements. The longest clip leads and the other follows it. */
+/* One clock for one or two media elements. The longest clip sets the length. The one you hear keeps the time,
+   because every nudge or seek leaves a hole in its sound. Only the muted one is moved to match. */
 function makePlayer(media, onChange) {
   let position = 0, playing = false, rate = 1, loop = false, raf = 0, fps = null, dead = false;
   const length = m => Number.isFinite(m.duration) ? m.duration : 0;
   const lead = () => media.reduce((a, b) => length(b) > length(a) ? b : a);
   const duration = () => length(lead());
+  const guide = () => media.find(m => !m.muted && !m.paused && !m.ended) ?? lead();
 
   function seekOne(m, t) {
     // While a seek is running, keep only the newest target so scrubbing stays quick.
@@ -1153,7 +1155,7 @@ function makePlayer(media, onChange) {
   }
   function tick() {
     if (!playing) return;
-    const leader = lead();
+    const leader = guide();
     if (leader.ended) {
       position = duration();
       if (!loop) return pause();
@@ -1163,8 +1165,9 @@ function makePlayer(media, onChange) {
       return pause();
     } else if (!leader.seeking) {
       position = leader.currentTime;
+      if (leader.playbackRate !== rate) leader.playbackRate = rate; // It was the muted one until a swap.
       for (const m of media) {
-        if (m === leader || m.seeking || position >= length(m) - .05) continue;
+        if (m === leader || m.seeking || m.ended || position >= length(m) - .05) continue;
         const drift = m.currentTime - position;
         if (m.paused) { seekOne(m, position); start(m); }
         else if (Math.abs(drift) > .25) seekOne(m, position);
